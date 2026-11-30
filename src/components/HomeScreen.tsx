@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Mic, Navigation, RefreshCw, Moon, WifiOff, Check } from 'lucide-react';
 import { JOURS_SEMAINE, type JourSemaine, type Lieu, type Tache } from '../types/models';
+import type { ExtractedTaskPayload } from '../services/aiRouter';
+import type { GeoAlertEvent } from '../services/geoRadarService';
 import { triggerHaptic } from '../utils/haptics';
 
 interface HomeScreenProps {
@@ -11,11 +13,19 @@ interface HomeScreenProps {
   isRestMode: boolean;
   isOnline: boolean;
   audioQueueCount: number;
+  isRecording: boolean;
+  voiceStatusMessage: string | null;
+  flashTask: ExtractedTaskPayload | null;
+  geoAlert: GeoAlertEvent | null;
   onSelectDay: (day: JourSemaine) => void;
   onOpenBilan: () => void;
   onToggleRestMode: () => void;
   onChangeCity: (city: string) => void;
-  onRecordVoiceNote: (durationMs: number) => Promise<void>;
+  onToggleMicRecording: () => Promise<void>;
+  onCancelFlashTask: () => void;
+  onDismissGeoAlert: () => void;
+  onSyncNow: () => Promise<void>;
+  onOpenTechMenu: () => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -26,45 +36,56 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   isRestMode,
   isOnline,
   audioQueueCount,
+  isRecording,
+  voiceStatusMessage,
+  flashTask,
+  geoAlert,
   onSelectDay,
   onOpenBilan,
   onToggleRestMode,
   onChangeCity,
-  onRecordVoiceNote,
+  onToggleMicRecording,
+  onCancelFlashTask,
+  onDismissGeoAlert,
+  onSyncNow,
+  onOpenTechMenu,
 }) => {
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordStartTs, setRecordStartTs] = useState<number | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [showCityPicker, setShowCityPicker] = useState(false);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const daysWithTasks = new Set<JourSemaine>(
     taches.filter((t) => t.statut !== 'fait').map((t) => t.jour_semaine),
   );
 
+  const startHeaderLongPress = () => {
+    clearHeaderLongPress();
+    longPressTimerRef.current = setTimeout(async () => {
+      await triggerHaptic('heavy');
+      onOpenTechMenu();
+    }, 3000);
+  };
+
+  const clearHeaderLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
   const handleMicPress = async () => {
     await triggerHaptic('heavy');
-
-    if (!isRecording) {
-      setIsRecording(true);
-      setRecordStartTs(Date.now());
-      setStatusMessage('Écoute hors-ligne active… Appuyez pour enregistrer');
-    } else {
-      const durationMs = recordStartTs ? Math.max(800, Date.now() - recordStartTs) : 1500;
-      setIsRecording(false);
-      setRecordStartTs(null);
-      await onRecordVoiceNote(durationMs);
-      setStatusMessage('Note vocale sauvegardée hors-ligne');
-      setTimeout(() => setStatusMessage(null), 2600);
-    }
+    await onToggleMicRecording();
   };
 
   const handleSyncPress = async () => {
     await triggerHaptic('light');
     setIsSyncing(true);
-    setTimeout(() => {
-      setIsSyncing(false);
-    }, 800);
+    try {
+      await onSyncNow();
+    } finally {
+      setTimeout(() => setIsSyncing(false), 600);
+    }
   };
 
   const handleDayClick = async (day: JourSemaine) => {
@@ -82,12 +103,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     onToggleRestMode();
   };
 
+  const flashLocation = flashTask
+    ? flashTask.lieu_personnalise || flashTask.lieu_wilaya
+    : '';
+
   return (
     <div className="flex h-full flex-col justify-between bg-[#F7F7F5] px-5 pb-7 pt-4 select-none">
-      {/* Zone haute : Barre d'état sobre + Bandeau Repos éventuel + Semaine */}
+      {/* Zone haute : Barre d'état sobre (appui long 3s = menu technique caché) + Bandeaux + Semaine */}
       <div className="space-y-4">
         {/* Barre d'état sobre en haut */}
-        <header className="flex items-center justify-between pt-1">
+        <header
+          onPointerDown={startHeaderLongPress}
+          onPointerUp={clearHeaderLongPress}
+          onPointerLeave={clearHeaderLongPress}
+          onPointerCancel={clearHeaderLongPress}
+          className="flex items-center justify-between pt-1"
+        >
           <div className="flex items-center gap-1.5 text-xs font-medium text-[#636E72]">
             {!isOnline && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#EAEAE6] px-2.5 py-1 text-[#2D3436]">
@@ -201,6 +232,65 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         )}
 
+        {/* Bandeau de validation éclair 3 secondes sans friction */}
+        {flashTask && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 rounded-2xl bg-[#0F2537] px-4 py-3 text-white shadow-card"
+          >
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold">
+                {flashTask.activite} : {flashTask.titre}
+                {flashLocation ? ` — ${flashLocation}` : ''}
+              </p>
+              <p className="text-xs text-white/75">
+                Validation automatique dans 3 s…
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onCancelFlashTask}
+              className="shrink-0 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-[#0F2537]"
+            >
+              Annuler
+            </button>
+          </div>
+        )}
+
+        {/* Alerte d'approche GPS (coupée automatiquement si mode Repos) */}
+        {geoAlert && !isRestMode && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-[#0F2537]/20 bg-white px-4 py-3 shadow-card"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-bold text-[#0F2537]">
+                Approche de {geoAlert.city} ({geoAlert.distanceMeters} m ·{' '}
+                {geoAlert.ringtone === 'A' ? 'Sonnerie A' : 'Sonnerie B'})
+              </p>
+              <button
+                type="button"
+                onClick={onDismissGeoAlert}
+                className="text-xs font-semibold text-[#636E72]"
+              >
+                OK
+              </button>
+            </div>
+            <ul className="mt-1.5 space-y-1 text-xs text-[#2D3436]">
+              {geoAlert.tasks.map((t) => (
+                <li key={t.id} className="truncate font-medium">
+                  • {t.titre}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-[11px] text-[#636E72]">
+              {geoAlert.spokeAloud
+                ? 'Écouteur privé détecté : briefing lu à voix haute.'
+                : 'Mode vie privée : sonnerie seule (aucune lecture haut-parleur).'}
+            </p>
+          </div>
+        )}
+
         {/* Barre horizontale des 7 jours cliquables */}
         <nav
           aria-label="Jours de la semaine"
@@ -275,9 +365,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         {/* Retour discret en cas d'enregistrement */}
         <div className="mt-10 min-h-[24px] text-center">
-          {statusMessage && (
+          {voiceStatusMessage && (
             <p className="rounded-full bg-white px-4 py-1.5 text-sm font-medium text-[#0F2537] shadow-sm">
-              {statusMessage}
+              {voiceStatusMessage}
             </p>
           )}
         </div>

@@ -46,6 +46,8 @@ export interface FileAudio {
   tache_id?: string | null;
   chemin_fichier: string;
   donnees_base64?: string | null;
+  mime_type?: string | null;
+  transcription?: string | null;
   duree_ms: number;
   statut: StatutAudio;
   cree_le: string; // ISO string

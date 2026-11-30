@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS file_audio (
   tache_id TEXT,
   chemin_fichier TEXT NOT NULL,
   donnees_base64 TEXT,
+  mime_type TEXT,
+  transcription TEXT,
   duree_ms INTEGER NOT NULL DEFAULT 0,
   statut TEXT NOT NULL CHECK(statut IN ('en_attente','traite','erreur')),
   cree_le TEXT NOT NULL

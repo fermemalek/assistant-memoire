@@ -415,13 +415,15 @@ class OfflineDatabaseService {
     await this.init();
     if (this.engine === 'sqlite' && this.sqliteDb) {
       await this.sqliteDb.run(
-        `INSERT INTO file_audio (id, tache_id, chemin_fichier, donnees_base64, duree_ms, statut, cree_le)
-         VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        `INSERT INTO file_audio (id, tache_id, chemin_fichier, donnees_base64, mime_type, transcription, duree_ms, statut, cree_le)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           entry.id,
           entry.tache_id ?? null,
           entry.chemin_fichier,
           entry.donnees_base64 ?? null,
+          entry.mime_type ?? null,
+          entry.transcription ?? null,
           entry.duree_ms,
           entry.statut,
           entry.cree_le,
@@ -432,6 +434,36 @@ class OfflineDatabaseService {
     } else {
       const all = this.lsGetAll<FileAudio>('file_audio');
       all.unshift(entry);
+      this.lsSetAll('file_audio', all);
+    }
+    this.markBackupDone();
+  }
+
+  async updateFileAudioStatut(
+    id: string,
+    statut: FileAudio['statut'],
+    tacheId?: string | null,
+  ): Promise<void> {
+    await this.init();
+    if (this.engine === 'sqlite' && this.sqliteDb) {
+      await this.sqliteDb.run(
+        'UPDATE file_audio SET statut = ?, tache_id = COALESCE(?, tache_id) WHERE id = ?;',
+        [statut, tacheId ?? null, id],
+      );
+    } else if (this.engine === 'indexeddb') {
+      const all = await this.idbGetAll<FileAudio>('file_audio');
+      const found = all.find((a) => a.id === id);
+      if (found) {
+        await this.idbPut<FileAudio>('file_audio', {
+          ...found,
+          statut,
+          tache_id: tacheId ?? found.tache_id ?? null,
+        });
+      }
+    } else {
+      const all = this.lsGetAll<FileAudio>('file_audio').map((a) =>
+        a.id === id ? { ...a, statut, tache_id: tacheId ?? a.tache_id ?? null } : a,
+      );
       this.lsSetAll('file_audio', all);
     }
     this.markBackupDone();

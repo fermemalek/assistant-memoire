@@ -6,6 +6,7 @@ import { speakText, stopSpeaking } from '../utils/speech';
 
 interface BilanScreenProps {
   taches: Tache[];
+  backupBadgeLabel: string;
   onReportTomorrow: (ids: string[]) => Promise<void>;
   onCancelTasks: (ids: string[]) => Promise<void>;
   onBack: () => void;
@@ -13,6 +14,7 @@ interface BilanScreenProps {
 
 export const BilanScreen: React.FC<BilanScreenProps> = ({
   taches,
+  backupBadgeLabel,
   onReportTomorrow,
   onCancelTasks,
   onBack,
@@ -289,7 +291,7 @@ export const BilanScreen: React.FC<BilanScreenProps> = ({
       <footer className="flex justify-center pt-3">
         <div className="inline-flex items-center gap-2 rounded-full bg-[#DDF3E4] px-4 py-2 text-sm font-medium text-[#2E7D32]">
           <Cloud className="h-4 w-4 stroke-[2.2]" />
-          <span>Sauvegarde quotidienne OK</span>
+          <span>{backupBadgeLabel}</span>
         </div>
       </footer>
     </div>

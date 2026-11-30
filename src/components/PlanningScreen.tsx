@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, Check, Play, Volume2, VolumeX } from 'lucide-react';
 import {
   ACTIVITES,
   JOURS_SEMAINE,
+  type FileAudio,
   type JourSemaine,
   type PlanningFilterMode,
   type Tache,
@@ -13,6 +14,8 @@ import { speakText, stopSpeaking } from '../utils/speech';
 interface PlanningScreenProps {
   initialDay: JourSemaine;
   taches: Tache[];
+  offlineAudioQueue: FileAudio[];
+  onPlayAudioNote: (entry: FileAudio) => void;
   onToggleTask: (id: string) => Promise<void>;
   onBack: () => void;
 }
@@ -32,6 +35,8 @@ const JOUR_COMPLET: Record<JourSemaine, string> = {
 export const PlanningScreen: React.FC<PlanningScreenProps> = ({
   initialDay,
   taches,
+  offlineAudioQueue,
+  onPlayAudioNote,
   onToggleTask,
   onBack,
 }) => {
@@ -259,6 +264,40 @@ export const PlanningScreen: React.FC<PlanningScreenProps> = ({
               )}
             </section>
           ))}
+
+          {/* File d'attente vocale hors-ligne (écoutable dans le Planning) */}
+          {offlineAudioQueue.length > 0 && (
+            <section className="space-y-3 pt-2">
+              <h2 className="text-lg font-semibold text-[#2D3436]">
+                Mémos vocaux en attente ({offlineAudioQueue.length})
+              </h2>
+              <div className="space-y-2.5">
+                {offlineAudioQueue.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3.5 shadow-card"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-[#2D3436]">
+                        {entry.transcription || 'Enregistrement vocal hors-ligne'}
+                      </p>
+                      <p className="text-xs text-[#636E72]">
+                        {Math.max(1, Math.round(entry.duree_ms / 1000))} s · Traitement auto dès retour réseau
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onPlayAudioNote(entry)}
+                      aria-label="Écouter le mémo vocal"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0F2537] text-white active:scale-95"
+                    >
+                      <Play className="ml-0.5 h-4 w-4 fill-current" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       </main>
     </div>

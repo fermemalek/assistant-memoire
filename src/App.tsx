@@ -1,8 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { dbService } from './db/storage';
 import { HomeScreen } from './components/HomeScreen';
 import { PlanningScreen } from './components/PlanningScreen';
 import { BilanScreen } from './components/BilanScreen';
+import { TechMenuModal } from './components/TechMenuModal';
+import { routeToAI, type ExtractedTaskPayload } from './services/aiRouter';
+import { voiceService } from './services/voiceService';
+import { geoRadarService, type GeoAlertEvent } from './services/geoRadarService';
+import {
+  ensureRecoveryKey,
+  getBackupBadgeLabel,
+  runDailyEncryptedBackup,
+} from './services/backupService';
+import { speakText } from './utils/speech';
 import type { AppScreen, FileAudio, JourSemaine, Lieu, Tache } from './types/models';
 
 export const App: React.FC = () => {
@@ -18,7 +28,36 @@ export const App: React.FC = () => {
   const [audioQueue, setAudioQueue] = useState<FileAudio[]>([]);
   const [isReady, setIsReady] = useState<boolean>(false);
 
+  // États Étape 1B : capture vocale, validation éclair 3s, GPS, sauvegarde, menu caché
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [voiceStatusMessage, setVoiceStatusMessage] = useState<string | null>(null);
+  const [flashTask, setFlashTask] = useState<ExtractedTaskPayload | null>(null);
+  const [geoAlert, setGeoAlert] = useState<GeoAlertEvent | null>(null);
+  const [backupBadgeLabel, setBackupBadgeLabel] = useState<string>(() =>
+    getBackupBadgeLabel(),
+  );
+  const [isTechMenuOpen, setIsTechMenuOpen] = useState<boolean>(false);
+
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestContextRef = useRef<{ taches: Tache[]; isRestMode: boolean; currentCity: string }>({
+    taches: [],
+    isRestMode: false,
+    currentCity: 'Alger',
+  });
+
+  useEffect(() => {
+    latestContextRef.current = { taches, isRestMode, currentCity };
+  }, [taches, isRestMode, currentCity]);
+
+  const showTransientVoiceStatus = useCallback((msg: string, durationMs = 2600) => {
+    setVoiceStatusMessage(msg);
+    setTimeout(() => {
+      setVoiceStatusMessage((current) => (current === msg ? null : current));
+    }, durationMs);
+  }, []);
+
   const loadData = useCallback(async () => {
+    ensureRecoveryKey();
     await dbService.init();
     const [loadedTaches, loadedLieux, loadedAudio] = await Promise.all([
       dbService.getTaches(),
@@ -35,14 +74,92 @@ export const App: React.FC = () => {
     void loadData();
   }, [loadData]);
 
+  // Validation éclair 3 secondes sans friction
+  const scheduleFlashValidation = useCallback(
+    (extracted: ExtractedTaskPayload) => {
+      if (flashTimerRef.current) {
+        clearTimeout(flashTimerRef.current);
+      }
+      setFlashTask(extracted);
+
+      flashTimerRef.current = setTimeout(async () => {
+        const newTask: Tache = {
+          id: `t-v-${Date.now()}`,
+          titre: extracted.titre,
+          jour_semaine: extracted.jour_semaine,
+          date: new Date().toISOString().slice(0, 10),
+          lieu_wilaya: extracted.lieu_wilaya,
+          lieu_personnalise: extracted.lieu_personnalise,
+          activite: extracted.activite,
+          statut: 'a_faire',
+          montant_dzd: extracted.montant_dzd,
+        };
+        await dbService.addTache(newTask);
+        setTaches((prev) => [newTask, ...prev]);
+        setFlashTask(null);
+        flashTimerRef.current = null;
+        showTransientVoiceStatus('Tâche enregistrée');
+      }, 3000);
+    },
+    [showTransientVoiceStatus],
+  );
+
+  const handleCancelFlashTask = useCallback(() => {
+    if (flashTimerRef.current) {
+      clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = null;
+    }
+    setFlashTask(null);
+    showTransientVoiceStatus('Ajout annulé');
+  }, [showTransientVoiceStatus]);
+
+  // Traitement automatique de la file hors-ligne + sauvegarde quotidienne dès retour réseau
+  const handleNetworkStableSync = useCallback(async () => {
+    const processed = await voiceService.processOfflineQueue(
+      latestContextRef.current.currentCity,
+      (createdTask) => {
+        setTaches((prev) => [createdTask, ...prev]);
+      },
+    );
+    if (processed > 0) {
+      const refreshedAudio = await dbService.getFileAudio();
+      setAudioQueue(refreshedAudio);
+      showTransientVoiceStatus(
+        `${processed} mémo${processed > 1 ? 's' : ''} hors-ligne traité${processed > 1 ? 's' : ''}`,
+      );
+    }
+
+    const backupRes = await runDailyEncryptedBackup(false);
+    if (backupRes.ok) {
+      setBackupBadgeLabel(getBackupBadgeLabel());
+    }
+  }, [showTransientVoiceStatus]);
+
+  // Surveillance réseau (@capacitor/network)
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
+    void voiceService.startNetworkWatcher((connected) => {
+      setIsOnline(connected);
+      if (connected) {
+        void handleNetworkStableSync();
+      }
+    });
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+      void voiceService.stopNetworkWatcher();
+    };
+  }, [handleNetworkStableSync]);
+
+  // Radar GPS adaptatif (@capacitor/geolocation + @capacitor/local-notifications)
+  useEffect(() => {
+    void geoRadarService.startWatching(
+      () => ({
+        taches: latestContextRef.current.taches,
+        isRestMode: latestContextRef.current.isRestMode,
+      }),
+      (detectedCity) => setCurrentCity(detectedCity),
+      (alert) => setGeoAlert(alert),
+    );
+    return () => {
+      void geoRadarService.stopWatching();
     };
   }, []);
 
@@ -69,19 +186,55 @@ export const App: React.FC = () => {
     setTaches(remaining);
   };
 
-  const handleRecordVoiceNote = async (durationMs: number) => {
-    const newEntry: FileAudio = {
-      id: `aud-${Date.now()}`,
-      tache_id: null,
-      chemin_fichier: `offline_notes/note_${Date.now()}.m4a`,
-      donnees_base64: null,
-      duree_ms: durationMs,
-      statut: 'en_attente',
-      cree_le: new Date().toISOString(),
-    };
-    await dbService.addFileAudio(newEntry);
-    setAudioQueue((prev) => [newEntry, ...prev]);
+  const handleToggleMicRecording = async () => {
+    if (!isRecording) {
+      const { hasHardwareMic } = await voiceService.startRecording();
+      setIsRecording(true);
+      setVoiceStatusMessage(
+        hasHardwareMic
+          ? 'Écoute en cours… Appuyez pour terminer'
+          : 'Micro PC absent — mode mémo hors-ligne actif…',
+      );
+      return;
+    }
+
+    setIsRecording(false);
+    setVoiceStatusMessage('Analyse en cours…');
+    const result = await voiceService.stopRecording(currentCity);
+    setAudioQueue((prev) => [result.audioEntry, ...prev]);
+
+    if (result.queuedOffline || !result.extracted) {
+      showTransientVoiceStatus('Enregistré en file hors-ligne (écoutable dans Planning)', 3200);
+      return;
+    }
+
+    setVoiceStatusMessage(null);
+    scheduleFlashValidation(result.extracted);
   };
+
+  const handleSimulateVoicePhrase = async (phrase: string) => {
+    const extracted = await routeToAI(phrase, currentCity, isOnline);
+    scheduleFlashValidation(extracted);
+  };
+
+  const handleSimulateGpsApproach = async (city: string, speedKmh: number) => {
+    setCurrentCity(city);
+    const alert = await geoRadarService.simulateApproach(city, speedKmh, taches, isRestMode);
+    if (alert) {
+      setGeoAlert(alert);
+    } else if (isRestMode) {
+      showTransientVoiceStatus('Mode Repos actif : alerte GPS bloquée');
+    }
+  };
+
+  const handlePlayAudioNote = (entry: FileAudio) => {
+    const playedBlob = voiceService.playAudioEntry(entry);
+    if (!playedBlob && entry.transcription) {
+      speakText(entry.transcription);
+    }
+  };
+
+  const pendingOfflineAudio = audioQueue.filter((a) => a.statut === 'en_attente');
 
   if (!isReady) {
     return (
@@ -101,12 +254,26 @@ export const App: React.FC = () => {
           taches={taches}
           isRestMode={isRestMode}
           isOnline={isOnline}
-          audioQueueCount={audioQueue.length}
+          audioQueueCount={pendingOfflineAudio.length}
+          isRecording={isRecording}
+          voiceStatusMessage={voiceStatusMessage}
+          flashTask={flashTask}
+          geoAlert={geoAlert}
           onSelectDay={handleSelectDayFromHome}
           onOpenBilan={() => setScreen('bilan')}
-          onToggleRestMode={() => setIsRestMode((prev) => !prev)}
+          onToggleRestMode={() => {
+            setIsRestMode((prev) => {
+              const next = !prev;
+              if (next) setGeoAlert(null);
+              return next;
+            });
+          }}
           onChangeCity={setCurrentCity}
-          onRecordVoiceNote={handleRecordVoiceNote}
+          onToggleMicRecording={handleToggleMicRecording}
+          onCancelFlashTask={handleCancelFlashTask}
+          onDismissGeoAlert={() => setGeoAlert(null)}
+          onSyncNow={handleNetworkStableSync}
+          onOpenTechMenu={() => setIsTechMenuOpen(true)}
         />
       )}
 
@@ -114,6 +281,8 @@ export const App: React.FC = () => {
         <PlanningScreen
           initialDay={selectedDay}
           taches={taches}
+          offlineAudioQueue={pendingOfflineAudio}
+          onPlayAudioNote={handlePlayAudioNote}
           onToggleTask={handleToggleTask}
           onBack={() => setScreen('accueil')}
         />
@@ -122,11 +291,21 @@ export const App: React.FC = () => {
       {screen === 'bilan' && (
         <BilanScreen
           taches={taches}
+          backupBadgeLabel={backupBadgeLabel}
           onReportTomorrow={handleReportAllTomorrow}
           onCancelTasks={handleCancelPendingTasks}
           onBack={() => setScreen('accueil')}
         />
       )}
+
+      <TechMenuModal
+        isOpen={isTechMenuOpen}
+        isRestMode={isRestMode}
+        onClose={() => setIsTechMenuOpen(false)}
+        onSimulateGpsApproach={handleSimulateGpsApproach}
+        onBackupCompleted={(label) => setBackupBadgeLabel(label)}
+        onSimulateVoicePhrase={handleSimulateVoicePhrase}
+      />
     </div>
   );
 };

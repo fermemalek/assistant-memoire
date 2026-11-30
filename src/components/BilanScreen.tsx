@@ -1,25 +1,48 @@
-import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Cloud, Play, Square } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, Cloud, Play, Square, Trash2 } from 'lucide-react';
 import type { Tache } from '../types/models';
 import { triggerHaptic } from '../utils/haptics';
 import { speakText, stopSpeaking } from '../utils/speech';
 
 interface BilanScreenProps {
   taches: Tache[];
-  onReportAllTomorrow: (ids: string[]) => Promise<void>;
+  onReportTomorrow: (ids: string[]) => Promise<void>;
+  onCancelTasks: (ids: string[]) => Promise<void>;
   onBack: () => void;
 }
 
 export const BilanScreen: React.FC<BilanScreenProps> = ({
   taches,
-  onReportAllTomorrow,
+  onReportTomorrow,
+  onCancelTasks,
   onBack,
 }) => {
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [reportedFeedback, setReportedFeedback] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmCancelAll, setConfirmCancelAll] = useState(false);
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const accomplies = taches.filter((t) => t.statut === 'fait');
   const aReporter = taches.filter((t) => t.statut === 'a_faire');
+
+  // Garde uniquement les sélections encore présentes dans la liste à reporter
+  useEffect(() => {
+    const validIds = new Set(aReporter.map((t) => t.id));
+    setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [taches]);
+
+  const showFeedback = (msg: string) => {
+    setFeedbackMessage(msg);
+    setTimeout(() => setFeedbackMessage(null), 3200);
+  };
+
+  const toggleSelect = async (id: string) => {
+    await triggerHaptic('light');
+    setConfirmCancelAll(false);
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
 
   const handlePlaySummary = async () => {
     await triggerHaptic('light');
@@ -48,12 +71,36 @@ export const BilanScreen: React.FC<BilanScreenProps> = ({
     }
   };
 
+  const handleReportSelected = async () => {
+    if (selectedIds.length === 0) return;
+    await triggerHaptic('heavy');
+    const count = selectedIds.length;
+    await onReportTomorrow(selectedIds);
+    setSelectedIds([]);
+    setConfirmCancelAll(false);
+    showFeedback(
+      count === 1
+        ? '1 tâche sélectionnée reportée à demain.'
+        : `${count} tâches sélectionnées reportées à demain.`,
+    );
+  };
+
   const handleReportAll = async () => {
     if (aReporter.length === 0) return;
     await triggerHaptic('heavy');
-    await onReportAllTomorrow(aReporter.map((t) => t.id));
-    setReportedFeedback(true);
-    setTimeout(() => setReportedFeedback(false), 3000);
+    await onReportTomorrow(aReporter.map((t) => t.id));
+    setSelectedIds([]);
+    setConfirmCancelAll(false);
+    showFeedback('Toutes les tâches ont bien été reportées à demain.');
+  };
+
+  const handleCancelAllConfirmed = async () => {
+    if (aReporter.length === 0) return;
+    await triggerHaptic('heavy');
+    await onCancelTasks(aReporter.map((t) => t.id));
+    setSelectedIds([]);
+    setConfirmCancelAll(false);
+    showFeedback('Toutes les tâches en attente ont été annulées.');
   };
 
   const handleBack = async () => {
@@ -120,36 +167,117 @@ export const BilanScreen: React.FC<BilanScreenProps> = ({
 
         {/* Section 2 : À reporter à demain */}
         <section>
-          <h2 className="mb-3 text-xl font-semibold text-[#2D3436]">À reporter à demain</h2>
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-xl font-semibold text-[#2D3436]">À reporter à demain</h2>
+            {aReporter.length > 0 && (
+              <span className="text-xs font-medium text-[#636E72]">
+                Touchez pour sélectionner
+              </span>
+            )}
+          </div>
+
           <div className="rounded-2xl bg-white p-5 shadow-card">
+            {feedbackMessage && (
+              <div className="mb-4 rounded-xl bg-[#DDF3E4] px-4 py-2.5 text-sm font-semibold text-[#2E7D32]">
+                {feedbackMessage}
+              </div>
+            )}
+
             {aReporter.length === 0 ? (
               <p className="text-[16px] font-medium text-[#2E7D32]">
-                {reportedFeedback
-                  ? 'Toutes les tâches ont bien été reportées à demain.'
-                  : 'Aucune tâche en attente. Votre journée est complète.'}
+                Aucune tâche en attente. Votre journée est complète.
               </p>
             ) : (
               <>
-                <ul className="space-y-3">
-                  {aReporter.map((tache) => (
-                    <li
-                      key={tache.id}
-                      className="text-[16px] font-medium leading-snug text-[#2D3436]"
-                    >
-                      {tache.titre}
-                    </li>
-                  ))}
+                <ul className="space-y-2.5">
+                  {aReporter.map((tache) => {
+                    const isSelected = selectedIds.includes(tache.id);
+                    return (
+                      <li key={tache.id}>
+                        <button
+                          type="button"
+                          onClick={() => toggleSelect(tache.id)}
+                          className={`flex w-full items-center gap-3.5 rounded-xl border px-3.5 py-3 text-left transition-colors active:scale-[0.99] ${
+                            isSelected
+                              ? 'border-[#0F2537] bg-[#0F2537]/5'
+                              : 'border-stone-200 bg-white hover:bg-[#F7F7F5]'
+                          }`}
+                        >
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 transition-colors ${
+                              isSelected
+                                ? 'border-[#0F2537] bg-[#0F2537] text-white'
+                                : 'border-[#2D3436]/50 bg-white'
+                            }`}
+                          >
+                            {isSelected && <Check className="h-4 w-4 stroke-[3]" />}
+                          </span>
+                          <span className="text-[16px] font-medium leading-snug text-[#2D3436]">
+                            {tache.titre}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
 
-                <div className="mt-6 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={handleReportAll}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#0F2537] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-transform active:scale-95"
-                  >
-                    <span>Tout reporter</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
+                {/* Boutons d'action : Reporter la sélection / Tout reporter / Tout annuler */}
+                <div className="mt-5 space-y-2.5">
+                  {selectedIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleReportSelected}
+                      className="flex w-full items-center justify-center gap-2 rounded-full bg-[#2E7D32] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-transform active:scale-95"
+                    >
+                      <span>
+                        Reporter la sélection ({selectedIds.length})
+                      </span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                    {!confirmCancelAll ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await triggerHaptic('light');
+                          setConfirmCancelAll(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700 transition-transform active:scale-95"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        <span>Tout annuler</span>
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-2 rounded-full bg-red-50 px-3 py-1.5 border border-red-200">
+                        <span className="text-xs font-semibold text-red-800">Confirmer ?</span>
+                        <button
+                          type="button"
+                          onClick={handleCancelAllConfirmed}
+                          className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white"
+                        >
+                          Oui
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelAll(false)}
+                          className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#2D3436] border border-stone-200"
+                        >
+                          Non
+                        </button>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleReportAll}
+                      className="inline-flex items-center gap-2 rounded-full bg-[#0F2537] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-transform active:scale-95"
+                    >
+                      <span>Tout reporter</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               </>
             )}

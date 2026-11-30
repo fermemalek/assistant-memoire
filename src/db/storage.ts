@@ -349,6 +349,38 @@ class OfflineDatabaseService {
     return updated;
   }
 
+  async deleteTaches(ids: string[]): Promise<Tache[]> {
+    await this.init();
+    const idSet = new Set(ids);
+
+    if (this.engine === 'sqlite' && this.sqliteDb) {
+      for (const id of ids) {
+        await this.sqliteDb.run('DELETE FROM taches WHERE id = ?;', [id]);
+      }
+      this.markBackupDone();
+      return this.getTaches();
+    }
+
+    if (this.engine === 'indexeddb' && this.idb) {
+      await new Promise<void>((resolve, reject) => {
+        const tx = this.idb!.transaction('taches', 'readwrite');
+        const store = tx.objectStore('taches');
+        for (const id of ids) {
+          store.delete(id);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      this.markBackupDone();
+      return this.idbGetAll<Tache>('taches');
+    }
+
+    const remaining = this.lsGetAll<Tache>('taches').filter((t) => !idSet.has(t.id));
+    this.lsSetAll('taches', remaining);
+    this.markBackupDone();
+    return remaining;
+  }
+
   async getLieux(): Promise<Lieu[]> {
     await this.init();
     if (this.engine === 'sqlite' && this.sqliteDb) {

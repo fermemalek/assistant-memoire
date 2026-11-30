@@ -64,6 +64,11 @@ export const App: React.FC = () => {
     setTaches(updated);
   };
 
+  const handleCancelPendingTasks = async (ids: string[]) => {
+    const remaining = await dbService.deleteTaches(ids);
+    setTaches(remaining);
+  };
+
   const handleRecordVoiceNote = async (durationMs: number) => {
     const newEntry: FileAudio = {
       id: `aud-${Date.now()}`,
@@ -117,7 +122,8 @@ export const App: React.FC = () => {
       {screen === 'bilan' && (
         <BilanScreen
           taches={taches}
-          onReportAllTomorrow={handleReportAllTomorrow}
+          onReportTomorrow={handleReportAllTomorrow}
+          onCancelTasks={handleCancelPendingTasks}
           onBack={() => setScreen('accueil')}
         />
       )}

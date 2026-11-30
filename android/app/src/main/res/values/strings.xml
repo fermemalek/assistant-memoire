@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Assistant Mémoire</string>
+    <string name="title_activity_main">Assistant Mémoire</string>
+    <string name="package_name">com.assistant.memoire</string>
+    <string name="custom_url_scheme">com.assistant.memoire</string>
+</resources>

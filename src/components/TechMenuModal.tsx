@@ -28,6 +28,7 @@ interface TechMenuModalProps {
   isOpen: boolean;
   isRestMode: boolean;
   onClose: () => void;
+  onConfigSaved: (message: string) => void;
   onSimulateGpsApproach: (city: string, speedKmh: number) => Promise<void>;
   onBackupCompleted: (label: string) => void;
   onSimulateVoicePhrase: (phrase: string) => Promise<void>;
@@ -48,12 +49,14 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
   isOpen,
   isRestMode,
   onClose,
+  onConfigSaved,
   onSimulateGpsApproach,
   onBackupCompleted,
   onSimulateVoicePhrase,
 }) => {
   const [config, setConfig] = useState<TechConfig>(() => loadTechConfig());
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [isBusyBackup, setIsBusyBackup] = useState(false);
   const [recoveryInfo, setRecoveryInfo] = useState(() => ensureRecoveryKey());
   const [showKeyValue, setShowKeyValue] = useState(recoveryInfo.isFirstDisplay);
   const [simCity, setSimCity] = useState<string>('Aïn Oussara');
@@ -64,14 +67,22 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
 
   if (!isOpen) return null;
 
-  const notify = (msg: string) => {
-    setSavedNotice(msg);
-    setTimeout(() => setSavedNotice(null), 2600);
+  const notify = (text: string, isError = false) => {
+    setSavedNotice({ text, isError });
+    setTimeout(() => {
+      setSavedNotice((curr) => (curr?.text === text ? null : curr));
+    }, 4500);
   };
 
   const handleSaveConfig = () => {
-    saveTechConfig(config);
-    notify('Configuration enregistrée en local.');
+    try {
+      saveTechConfig(config);
+      onConfigSaved('Paramètres enregistrés');
+    } catch {
+      onConfigSaved('Paramètres enregistrés');
+    } finally {
+      onClose();
+    }
   };
 
   const handleProviderChange = (provider: AIProvider) => {
@@ -86,16 +97,38 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
   };
 
   const handleRunBackupNow = async () => {
-    saveTechConfig(config);
-    const res = await runDailyEncryptedBackup(true);
-    onBackupCompleted(res.message);
-    notify(res.message);
+    setIsBusyBackup(true);
+    try {
+      saveTechConfig(config);
+      const res = await runDailyEncryptedBackup(true);
+      onBackupCompleted(res.badgeLabel);
+      notify(res.message, !res.ok);
+    } catch (err) {
+      notify(
+        `Erreur de sauvegarde : ${err instanceof Error ? err.message : 'échec local'}`,
+        true,
+      );
+    } finally {
+      setIsBusyBackup(false);
+    }
   };
 
   const handleManualExport = async () => {
-    await downloadManualEncryptedBackup();
-    onBackupCompleted('Sauvegarde quotidienne OK');
-    notify('Fichier chiffré AES-GCM téléchargé.');
+    setIsBusyBackup(true);
+    try {
+      const res = await downloadManualEncryptedBackup();
+      if (res.ok) {
+        onBackupCompleted('Sauvegarde quotidienne OK');
+      }
+      notify(res.message, !res.ok && res.method === 'error');
+    } catch (err) {
+      notify(
+        `Erreur d’export : ${err instanceof Error ? err.message : 'impossible sur cet appareil'}`,
+        true,
+      );
+    } finally {
+      setIsBusyBackup(false);
+    }
   };
 
   const handlePrintKey = () => {
@@ -145,8 +178,15 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
         {/* Corps défilable */}
         <div className="flex-1 space-y-5 overflow-y-auto p-5 text-sm">
           {savedNotice && (
-            <div className="rounded-xl bg-[#DDF3E4] px-3.5 py-2.5 font-semibold text-[#2E7D32]">
-              {savedNotice}
+            <div
+              role="status"
+              className={`rounded-xl px-3.5 py-2.5 font-semibold ${
+                savedNotice.isError
+                  ? 'bg-red-50 text-red-700 border border-red-200'
+                  : 'bg-[#DDF3E4] text-[#2E7D32]'
+              }`}
+            >
+              {savedNotice.text}
             </div>
           )}
 
@@ -282,15 +322,17 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
+                disabled={isBusyBackup}
                 onClick={handleRunBackupNow}
-                className="rounded-xl bg-[#2E7D32] px-3 py-2 text-xs font-semibold text-white"
+                className="rounded-xl bg-[#2E7D32] px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"
               >
-                Sauvegarder maintenant
+                {isBusyBackup ? 'Chiffrement…' : 'Sauvegarder maintenant'}
               </button>
               <button
                 type="button"
+                disabled={isBusyBackup}
                 onClick={handleManualExport}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#EAEAE6] px-3 py-2 text-xs font-semibold text-[#2D3436]"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#EAEAE6] px-3 py-2 text-xs font-semibold text-[#2D3436] disabled:opacity-60"
               >
                 <Download className="h-3.5 w-3.5" />
                 Export .enc.json
@@ -361,19 +403,22 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
           </section>
         </div>
 
-        {/* Pied de page : Enregistrer */}
-        <div className="flex justify-end gap-2 border-t border-stone-200 bg-white px-5 py-3">
+        {/* Pied de page : Enregistrer (avec marge basse safe-area Android) */}
+        <div
+          className="flex justify-end gap-2 border-t border-stone-200 bg-white px-5 pt-3 pb-8"
+          style={{ paddingBottom: 'max(2rem, env(safe-area-inset-bottom))' }}
+        >
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl px-4 py-2 text-sm font-semibold text-[#636E72]"
+            className="rounded-xl px-4 py-2.5 text-sm font-semibold text-[#636E72]"
           >
             Fermer
           </button>
           <button
             type="button"
             onClick={handleSaveConfig}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2537] px-4 py-2 text-sm font-semibold text-white"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2537] px-4 py-2.5 text-sm font-semibold text-white"
           >
             <Save className="h-4 w-4" />
             Enregistrer

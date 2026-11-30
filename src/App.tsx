@@ -302,6 +302,7 @@ export const App: React.FC = () => {
         isOpen={isTechMenuOpen}
         isRestMode={isRestMode}
         onClose={() => setIsTechMenuOpen(false)}
+        onConfigSaved={(msg) => showTransientVoiceStatus(msg)}
         onSimulateGpsApproach={handleSimulateGpsApproach}
         onBackupCompleted={(label) => setBackupBadgeLabel(label)}
         onSimulateVoicePhrase={handleSimulateVoicePhrase}

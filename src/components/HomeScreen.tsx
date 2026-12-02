@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CalendarDays,
   Check,
@@ -18,9 +19,10 @@ import {
   Plus,
   RefreshCw,
   Repeat,
-  ShieldAlert,
   Snowflake,
   Sun,
+  Sunrise,
+  Sunset,
   Trash2,
   Wand2,
   WifiOff,
@@ -363,66 +365,71 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         )}
 
-        {/* CARTE MÉTÉO & VENT (Open-Meteo en direct + cache hors-ligne) */}
-        <section className="relative overflow-hidden rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
+        {/* CARTE MÉTÉO & VENT (Style Doula-Agro haute lisibilité + Open-Meteo en direct) */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm">
           {weather ? (
             <>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-3">
+              <div className="flex items-start justify-between gap-2 px-4 pb-3.5 pt-4">
+                {/* Colonne gauche : Icône + Grande température + État + Ressenti */}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2.5">
                     <WeatherGlyph icon={weather.icon} />
-                    <span className="text-3xl font-bold tracking-tight text-[#0F2537]">
+                    <span className="text-4xl font-black leading-none tracking-tight text-[#071829]">
                       {weather.temperatureC}°C
                     </span>
                   </div>
-                  <h3 className="mt-2 font-semibold text-gray-900">{weather.label}</h3>
-                  <p className="text-xs text-gray-500">
-                    Ressenti : {weather.feelsLikeC}°C • Relevé{' '}
-                    {formatHourFromIsoTimestamp(weather.updatedAt)}
-                    {weather.fromCache ? ' (cache)' : ''}
+                  <h3 className="mt-2 text-sm font-bold text-[#0F4C5C]">{weather.label}</h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Ressenti :{' '}
+                    <span className="font-bold text-[#071829]">{weather.feelsLikeC}°C</span>
+                    {weather.fromCache ? ' · cache' : ''}
                   </p>
                 </div>
 
-                <div className="flex flex-col items-end gap-2">
-                  <div className="flex gap-3 rounded-2xl border border-gray-100 bg-gray-50 px-3 py-1.5 text-xs">
-                    <div>
-                      <span className="font-bold text-blue-600">↓ Min</span> {weather.minTempC}°
+                {/* Colonne droite : Boîte Min / Max + Pilule Lever / Coucher du soleil */}
+                <div className="flex shrink-0 flex-col items-end gap-2">
+                  <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-2xl border border-slate-200/80 bg-[#F7F9FB] px-1 py-1.5 text-center">
+                    <div className="px-2.5">
+                      <div className="text-[11px] font-semibold text-blue-600">↓ Min</div>
+                      <div className="text-sm font-extrabold text-[#071829]">
+                        {weather.minTempC}°
+                      </div>
                     </div>
-                    <div>
-                      <span className="font-bold text-rose-600">↑ Max</span> {weather.maxTempC}°
+                    <div className="px-2.5">
+                      <div className="text-[11px] font-semibold text-rose-600">↑ Max</div>
+                      <div className="text-sm font-extrabold text-rose-600">
+                        {weather.maxTempC}°
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 rounded-xl bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
-                    <span>🌅 {weather.sunrise}</span>
-                    <span>|</span>
-                    <span>🌇 {weather.sunset}</span>
+
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-200/90 bg-amber-50/90 px-2.5 py-1 text-[11px] font-bold text-[#3B2613]">
+                    <Sunrise className="h-3.5 w-3.5 text-amber-600" />
+                    <span>{weather.sunrise}</span>
+                    <span className="text-amber-300">|</span>
+                    <Sunset className="h-3.5 w-3.5 text-orange-600" />
+                    <span>{weather.sunset}</span>
                   </div>
                 </div>
               </div>
 
-              {/* Bandeau vent / pulvérisation + boussole direction exacte */}
+              {/* Bandeau bas plein largeur : Alerte pulvérisation / vent + pilule vitesse & direction */}
               <div
-                className={`-mx-5 -mb-5 mt-4 flex items-center justify-between px-5 py-3 text-xs font-medium text-white ${
-                  weather.isHighWind
-                    ? 'bg-gradient-to-r from-orange-600 to-amber-600'
-                    : 'bg-gradient-to-r from-emerald-600 to-teal-600'
+                className={`flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-bold text-white ${
+                  weather.isHighWind ? 'bg-[#F24C00]' : 'bg-[#1B7A43]'
                 }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <ShieldAlert
-                    className={`h-4 w-4 shrink-0 text-white ${
-                      weather.isHighWind ? 'animate-bounce' : ''
-                    }`}
-                  />
+                <div className="flex min-w-0 items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-white" />
                   <span className="truncate">{weather.sprayWarning}</span>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5 rounded-lg bg-black/20 px-2.5 py-1 font-bold">
+                <div className="flex shrink-0 items-center gap-1.5 rounded-full bg-black/25 px-2.5 py-0.5 text-[11px] font-extrabold">
                   <span
                     className="inline-flex items-center justify-center transition-transform duration-500"
                     style={{ transform: `rotate(${weather.windDirectionDeg}deg)` }}
                   >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
                       <path d="M12 2L17 20L12 16L7 20L12 2Z" />
                     </svg>
                   </span>
@@ -433,7 +440,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </div>
             </>
           ) : (
-            <div className="flex items-center justify-between text-xs font-medium text-gray-500">
+            <div className="flex items-center justify-between px-4 py-4 text-xs font-medium text-slate-500">
               <span>Chargement de la météo en direct…</span>
               <span>{currentCity}</span>
             </div>

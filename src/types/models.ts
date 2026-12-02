@@ -31,6 +31,7 @@ export interface Tache {
   montant_dzd?: number | null;
   frequence?: FrequenceTache;
   date_debut?: string; // YYYY-MM-DD pour les routines quotidiennes
+  date_fin?: string; // YYYY-MM-DD (fin du mois en cours par défaut)
   validations_dates?: string[]; // Dates YYYY-MM-DD validées pour les routines
 }
 

@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS taches (
   montant_dzd REAL,
   frequence TEXT NOT NULL DEFAULT 'ponctuel',
   date_debut TEXT,
+  date_fin TEXT,
   validations_dates TEXT DEFAULT '[]'
 );
 

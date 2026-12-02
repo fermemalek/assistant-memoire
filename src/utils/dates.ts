@@ -103,11 +103,19 @@ export function getMonthGrid(year: number, monthIndex0: number): Array<Date | nu
   return cells;
 }
 
+/** Retourne le dernier jour du mois (YYYY-MM-DD) pour une date donnée. */
+export function getEndOfMonthIso(isoDate: string): string {
+  const d = parseIsoDate(isoDate);
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0, 12, 0, 0);
+  return toIsoDate(lastDay);
+}
+
 /** Indique si une tâche ponctuelle ou une routine quotidienne est active à la date `isoDate`. */
 export function isTaskActiveOnDate(tache: Tache, isoDate: string): boolean {
   if (tache.frequence === 'quotidien') {
     const start = tache.date_debut || tache.date;
-    return isoDate >= start;
+    const end = tache.date_fin || getEndOfMonthIso(start);
+    return isoDate >= start && isoDate <= end;
   }
   return tache.date === isoDate;
 }

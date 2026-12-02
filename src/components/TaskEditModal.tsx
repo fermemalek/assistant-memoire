@@ -7,7 +7,7 @@ import {
   type Lieu,
   type Tache,
 } from '../types/models';
-import { getJourSemaineFromIso } from '../utils/dates';
+import { getEndOfMonthIso, getJourSemaineFromIso } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
 
 interface TaskEditModalProps {
@@ -33,6 +33,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const [activite, setActivite] = useState<ActiviteType>('Tache');
   const [montant, setMontant] = useState('');
   const [frequence, setFrequence] = useState<FrequenceTache>('ponctuel');
+  const [dateFin, setDateFin] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
@@ -45,6 +46,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
     setActivite(task.activite);
     setMontant(task.montant_dzd ? String(task.montant_dzd) : '');
     setFrequence(task.frequence ?? 'ponctuel');
+    setDateFin(task.date_fin || getEndOfMonthIso(task.date_debut || task.date));
     setConfirmDelete(false);
   }, [task]);
 
@@ -69,6 +71,10 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
       montant_dzd: parsedMontant && Number.isFinite(parsedMontant) ? parsedMontant : null,
       frequence,
       date_debut: frequence === 'quotidien' ? task.date_debut || date : date,
+      date_fin:
+        frequence === 'quotidien'
+          ? dateFin || getEndOfMonthIso(task.date_debut || date)
+          : undefined,
     };
     await onSave(updated);
     onClose();
@@ -202,7 +208,13 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  setFrequence((prev) => (prev === 'quotidien' ? 'ponctuel' : 'quotidien'))
+                  setFrequence((prev) => {
+                    const next = prev === 'quotidien' ? 'ponctuel' : 'quotidien';
+                    if (next === 'quotidien' && !dateFin) {
+                      setDateFin(getEndOfMonthIso(date));
+                    }
+                    return next;
+                  })
                 }
                 className={`flex w-full items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-semibold ${
                   frequence === 'quotidien'
@@ -211,10 +223,25 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 }`}
               >
                 <Repeat className="h-3.5 w-3.5" />
-                {frequence === 'quotidien' ? 'Quotidienne' : 'Ponctuelle'}
+                {frequence === 'quotidien' ? 'Mois en cours' : 'Ponctuelle'}
               </button>
             </div>
           </div>
+
+          {frequence === 'quotidien' && (
+            <label className="block space-y-1">
+              <span className="text-xs font-bold text-[#636E72]">
+                Fin de répétition (par défaut : fin du mois en cours)
+              </span>
+              <input
+                type="date"
+                value={dateFin}
+                min={date}
+                onChange={(e) => setDateFin(e.target.value)}
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+              />
+            </label>
+          )}
         </div>
 
         {/* Pied de page avec suppression + enregistrement + safe-area */}
@@ -229,7 +256,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700"
             >
               <Trash2 className="h-4 w-4" />
-              Supprimer
+              {frequence === 'quotidien' ? 'Effacer toute la série' : 'Supprimer'}
             </button>
           ) : (
             <div className="flex items-center gap-1.5">

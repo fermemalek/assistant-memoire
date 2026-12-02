@@ -7,7 +7,7 @@ import {
 import { CREATE_TABLES_SQL, DB_NAME } from './schema';
 import { LIEUX_ALGERIE } from '../data/wilayas';
 import { buildSeedTaches } from '../data/seedTasks';
-import { addDaysIso, getJourSemaineFromIso, toIsoDate } from '../utils/dates';
+import { addDaysIso, getEndOfMonthIso, getJourSemaineFromIso, toIsoDate } from '../utils/dates';
 import type {
   FileAudio,
   Lieu,
@@ -36,6 +36,15 @@ function deserializeTacheRow(row: Record<string, unknown>): Tache {
     }
   }
 
+  const isDaily = row.frequence === 'quotidien';
+  const startDate = typeof row.date_debut === 'string' && row.date_debut ? row.date_debut : String(row.date);
+  const endDate =
+    typeof row.date_fin === 'string' && row.date_fin
+      ? row.date_fin
+      : isDaily
+        ? getEndOfMonthIso(startDate)
+        : undefined;
+
   return {
     id: String(row.id),
     titre: String(row.titre),
@@ -50,8 +59,9 @@ function deserializeTacheRow(row: Record<string, unknown>): Tache {
       typeof row.montant_dzd === 'number' && Number.isFinite(row.montant_dzd)
         ? row.montant_dzd
         : null,
-    frequence: row.frequence === 'quotidien' ? 'quotidien' : 'ponctuel',
-    date_debut: typeof row.date_debut === 'string' ? row.date_debut : String(row.date),
+    frequence: isDaily ? 'quotidien' : 'ponctuel',
+    date_debut: startDate,
+    date_fin: endDate,
     validations_dates: validations,
   };
 }
@@ -129,6 +139,7 @@ class OfflineDatabaseService {
     // Migrations douces V1.0 -> V1.2
     await this.runSafeMigration("ALTER TABLE taches ADD COLUMN frequence TEXT NOT NULL DEFAULT 'ponctuel';");
     await this.runSafeMigration('ALTER TABLE taches ADD COLUMN date_debut TEXT;');
+    await this.runSafeMigration('ALTER TABLE taches ADD COLUMN date_fin TEXT;');
     await this.runSafeMigration("ALTER TABLE taches ADD COLUMN validations_dates TEXT DEFAULT '[]';");
     await this.runSafeMigration('ALTER TABLE file_audio ADD COLUMN mime_type TEXT;');
     await this.runSafeMigration('ALTER TABLE file_audio ADD COLUMN transcription TEXT;');
@@ -316,18 +327,21 @@ class OfflineDatabaseService {
 
   async addTache(tache: Tache): Promise<void> {
     await this.init();
+    const isDaily = tache.frequence === 'quotidien';
+    const startDate = tache.date_debut ?? tache.date;
     const normalized: Tache = {
       ...tache,
-      frequence: tache.frequence ?? 'ponctuel',
-      date_debut: tache.date_debut ?? tache.date,
+      frequence: isDaily ? 'quotidien' : 'ponctuel',
+      date_debut: startDate,
+      date_fin: isDaily ? tache.date_fin || getEndOfMonthIso(startDate) : undefined,
       validations_dates: tache.validations_dates ?? [],
     };
 
     if (this.engine === 'sqlite' && this.sqliteDb) {
       await this.sqliteDb.run(
         `INSERT INTO taches
-         (id, titre, jour_semaine, date, heure, lieu_wilaya, lieu_personnalise, activite, statut, montant_dzd, frequence, date_debut, validations_dates)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+         (id, titre, jour_semaine, date, heure, lieu_wilaya, lieu_personnalise, activite, statut, montant_dzd, frequence, date_debut, date_fin, validations_dates)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           normalized.id,
           normalized.titre,
@@ -341,6 +355,7 @@ class OfflineDatabaseService {
           normalized.montant_dzd ?? null,
           normalized.frequence ?? 'ponctuel',
           normalized.date_debut ?? normalized.date,
+          normalized.date_fin ?? null,
           JSON.stringify(normalized.validations_dates ?? []),
         ],
       );
@@ -356,11 +371,14 @@ class OfflineDatabaseService {
 
   async updateTache(tache: Tache): Promise<void> {
     await this.init();
+    const isDaily = tache.frequence === 'quotidien';
+    const startDate = tache.date_debut ?? tache.date;
     const normalized: Tache = {
       ...tache,
       jour_semaine: getJourSemaineFromIso(tache.date),
-      frequence: tache.frequence ?? 'ponctuel',
-      date_debut: tache.date_debut ?? tache.date,
+      frequence: isDaily ? 'quotidien' : 'ponctuel',
+      date_debut: startDate,
+      date_fin: isDaily ? tache.date_fin || getEndOfMonthIso(startDate) : undefined,
       validations_dates: tache.validations_dates ?? [],
     };
 
@@ -368,7 +386,7 @@ class OfflineDatabaseService {
       await this.sqliteDb.run(
         `UPDATE taches
          SET titre = ?, jour_semaine = ?, date = ?, heure = ?, lieu_wilaya = ?, lieu_personnalise = ?,
-             activite = ?, statut = ?, montant_dzd = ?, frequence = ?, date_debut = ?, validations_dates = ?
+             activite = ?, statut = ?, montant_dzd = ?, frequence = ?, date_debut = ?, date_fin = ?, validations_dates = ?
          WHERE id = ?;`,
         [
           normalized.titre,
@@ -382,6 +400,7 @@ class OfflineDatabaseService {
           normalized.montant_dzd ?? null,
           normalized.frequence,
           normalized.date_debut,
+          normalized.date_fin ?? null,
           JSON.stringify(normalized.validations_dates),
           normalized.id,
         ],

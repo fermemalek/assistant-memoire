@@ -251,10 +251,12 @@ export const App: React.FC = () => {
     showToast('Tâche mise à jour');
   };
 
-  const handleDeleteTask = async (id: string) => {
-    const remaining = await dbService.deleteTaches([id]);
+  const handleDeleteTasks = async (ids: string[]) => {
+    const remaining = await dbService.deleteTaches(ids);
     setTaches(remaining);
-    showToast('Tâche supprimée');
+    showToast(
+      ids.length > 1 ? `${ids.length} routines effacées` : 'Tâche supprimée',
+    );
   };
 
   const handleReportAllTomorrow = async (ids: string[]) => {
@@ -428,6 +430,7 @@ export const App: React.FC = () => {
             setDayOriginScreen('mois');
             setScreen('jour');
           }}
+          onDeleteRoutines={handleDeleteTasks}
           onBack={() => setScreen('accueil')}
         />
       )}
@@ -474,7 +477,7 @@ export const App: React.FC = () => {
         lieux={lieux}
         onClose={() => setEditingTask(null)}
         onSave={handleSaveEditedTask}
-        onDelete={handleDeleteTask}
+        onDelete={(id) => handleDeleteTasks([id])}
       />
 
       <TechMenuModal

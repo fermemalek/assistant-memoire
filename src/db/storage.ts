@@ -6,15 +6,14 @@ import {
 } from '@capacitor-community/sqlite';
 import { CREATE_TABLES_SQL, DB_NAME } from './schema';
 import { LIEUX_ALGERIE } from '../data/wilayas';
-import { SEED_TACHES } from '../data/seedTasks';
-import {
-  JOURS_SEMAINE,
-  type FileAudio,
-  type JourSemaine,
-  type Lieu,
-  type StatutTache,
-  type StorageEngine,
-  type Tache,
+import { buildSeedTaches } from '../data/seedTasks';
+import { addDaysIso, getJourSemaineFromIso, toIsoDate } from '../utils/dates';
+import type {
+  FileAudio,
+  Lieu,
+  StatutTache,
+  StorageEngine,
+  Tache,
 } from '../types/models';
 
 const IDB_NAME = 'assistant_memoire_idb';
@@ -24,15 +23,37 @@ const BACKUP_META_KEY = 'assistant_memoire_last_backup';
 
 type StoreName = 'taches' | 'lieux' | 'file_audio';
 
-function getNextJour(jour: JourSemaine): JourSemaine {
-  const idx = JOURS_SEMAINE.indexOf(jour);
-  return JOURS_SEMAINE[(idx + 1) % JOURS_SEMAINE.length];
-}
+function deserializeTacheRow(row: Record<string, unknown>): Tache {
+  let validations: string[] = [];
+  if (Array.isArray(row.validations_dates)) {
+    validations = row.validations_dates as string[];
+  } else if (typeof row.validations_dates === 'string' && row.validations_dates.trim()) {
+    try {
+      const parsed = JSON.parse(row.validations_dates);
+      if (Array.isArray(parsed)) validations = parsed as string[];
+    } catch {
+      validations = [];
+    }
+  }
 
-function getTomorrowIso(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  return d.toISOString().slice(0, 10);
+  return {
+    id: String(row.id),
+    titre: String(row.titre),
+    jour_semaine: row.jour_semaine as Tache['jour_semaine'],
+    date: String(row.date),
+    heure: typeof row.heure === 'string' ? row.heure : undefined,
+    lieu_wilaya: String(row.lieu_wilaya ?? 'Alger'),
+    lieu_personnalise: String(row.lieu_personnalise ?? ''),
+    activite: row.activite as Tache['activite'],
+    statut: row.statut as Tache['statut'],
+    montant_dzd:
+      typeof row.montant_dzd === 'number' && Number.isFinite(row.montant_dzd)
+        ? row.montant_dzd
+        : null,
+    frequence: row.frequence === 'quotidien' ? 'quotidien' : 'ponctuel',
+    date_debut: typeof row.date_debut === 'string' ? row.date_debut : String(row.date),
+    validations_dates: validations,
+  };
 }
 
 class OfflineDatabaseService {
@@ -76,6 +97,15 @@ class OfflineDatabaseService {
 
   // -------------------- SQLITE (ANDROID / IOS) --------------------
 
+  private async runSafeMigration(sql: string): Promise<void> {
+    if (!this.sqliteDb) return;
+    try {
+      await this.sqliteDb.execute(sql);
+    } catch {
+      // Colonne déjà existante
+    }
+  }
+
   private async initSQLite(): Promise<void> {
     this.sqliteConnection = new SQLiteConnection(CapacitorSQLite);
     const ret = await this.sqliteConnection.checkConnectionsConsistency();
@@ -96,7 +126,13 @@ class OfflineDatabaseService {
     await this.sqliteDb.open();
     await this.sqliteDb.execute(CREATE_TABLES_SQL);
 
-    // Seed lieux (58 wilayas + localités clés) si vide
+    // Migrations douces V1.0 -> V1.2
+    await this.runSafeMigration("ALTER TABLE taches ADD COLUMN frequence TEXT NOT NULL DEFAULT 'ponctuel';");
+    await this.runSafeMigration('ALTER TABLE taches ADD COLUMN date_debut TEXT;');
+    await this.runSafeMigration("ALTER TABLE taches ADD COLUMN validations_dates TEXT DEFAULT '[]';");
+    await this.runSafeMigration('ALTER TABLE file_audio ADD COLUMN mime_type TEXT;');
+    await this.runSafeMigration('ALTER TABLE file_audio ADD COLUMN transcription TEXT;');
+
     const lieuxCountRes = await this.sqliteDb.query('SELECT COUNT(*) as total FROM lieux;');
     const lieuxCount = Number(lieuxCountRes.values?.[0]?.total ?? 0);
     if (lieuxCount === 0) {
@@ -117,15 +153,14 @@ class OfflineDatabaseService {
       }
     }
 
-    // Seed taches initiales si vide
     const tachesCountRes = await this.sqliteDb.query('SELECT COUNT(*) as total FROM taches;');
     const tachesCount = Number(tachesCountRes.values?.[0]?.total ?? 0);
     if (tachesCount === 0) {
-      for (const t of SEED_TACHES) {
+      for (const t of buildSeedTaches()) {
         await this.sqliteDb.run(
           `INSERT OR IGNORE INTO taches
-           (id, titre, jour_semaine, date, heure, lieu_wilaya, lieu_personnalise, activite, statut, montant_dzd)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+           (id, titre, jour_semaine, date, heure, lieu_wilaya, lieu_personnalise, activite, statut, montant_dzd, frequence, date_debut, validations_dates)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             t.id,
             t.titre,
@@ -137,6 +172,9 @@ class OfflineDatabaseService {
             t.activite,
             t.statut,
             t.montant_dzd ?? null,
+            t.frequence ?? 'ponctuel',
+            t.date_debut ?? t.date,
+            JSON.stringify(t.validations_dates ?? []),
           ],
         );
       }
@@ -176,7 +214,7 @@ class OfflineDatabaseService {
           }
           const existingTaches = await this.idbGetAll<Tache>('taches');
           if (existingTaches.length === 0) {
-            await this.idbBulkPut('taches', SEED_TACHES);
+            await this.idbBulkPut('taches', buildSeedTaches());
           }
           resolve();
         } catch (err) {
@@ -208,6 +246,16 @@ class OfflineDatabaseService {
     });
   }
 
+  private idbDelete(storeName: StoreName, id: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (!this.idb) return reject(new Error('IndexedDB non initialisée'));
+      const tx = this.idb.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
   private idbBulkPut<T>(storeName: StoreName, items: T[]): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!this.idb) return reject(new Error('IndexedDB non initialisée'));
@@ -228,7 +276,7 @@ class OfflineDatabaseService {
       localStorage.setItem(`${LS_PREFIX}lieux`, JSON.stringify(LIEUX_ALGERIE));
     }
     if (!localStorage.getItem(`${LS_PREFIX}taches`)) {
-      localStorage.setItem(`${LS_PREFIX}taches`, JSON.stringify(SEED_TACHES));
+      localStorage.setItem(`${LS_PREFIX}taches`, JSON.stringify(buildSeedTaches()));
     }
     if (!localStorage.getItem(`${LS_PREFIX}file_audio`)) {
       localStorage.setItem(`${LS_PREFIX}file_audio`, JSON.stringify([]));
@@ -255,39 +303,95 @@ class OfflineDatabaseService {
     await this.init();
     if (this.engine === 'sqlite' && this.sqliteDb) {
       const res = await this.sqliteDb.query('SELECT * FROM taches;');
-      return (res.values ?? []) as Tache[];
+      return (res.values ?? []).map((row) =>
+        deserializeTacheRow(row as Record<string, unknown>),
+      );
     }
     if (this.engine === 'indexeddb') {
-      return this.idbGetAll<Tache>('taches');
+      const items = await this.idbGetAll<Record<string, unknown>>('taches');
+      return items.map(deserializeTacheRow);
     }
-    return this.lsGetAll<Tache>('taches');
+    return this.lsGetAll<Record<string, unknown>>('taches').map(deserializeTacheRow);
   }
 
   async addTache(tache: Tache): Promise<void> {
     await this.init();
+    const normalized: Tache = {
+      ...tache,
+      frequence: tache.frequence ?? 'ponctuel',
+      date_debut: tache.date_debut ?? tache.date,
+      validations_dates: tache.validations_dates ?? [],
+    };
+
     if (this.engine === 'sqlite' && this.sqliteDb) {
       await this.sqliteDb.run(
         `INSERT INTO taches
-         (id, titre, jour_semaine, date, heure, lieu_wilaya, lieu_personnalise, activite, statut, montant_dzd)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+         (id, titre, jour_semaine, date, heure, lieu_wilaya, lieu_personnalise, activite, statut, montant_dzd, frequence, date_debut, validations_dates)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
-          tache.id,
-          tache.titre,
-          tache.jour_semaine,
-          tache.date,
-          tache.heure ?? null,
-          tache.lieu_wilaya,
-          tache.lieu_personnalise,
-          tache.activite,
-          tache.statut,
-          tache.montant_dzd ?? null,
+          normalized.id,
+          normalized.titre,
+          normalized.jour_semaine,
+          normalized.date,
+          normalized.heure ?? null,
+          normalized.lieu_wilaya,
+          normalized.lieu_personnalise,
+          normalized.activite,
+          normalized.statut,
+          normalized.montant_dzd ?? null,
+          normalized.frequence ?? 'ponctuel',
+          normalized.date_debut ?? normalized.date,
+          JSON.stringify(normalized.validations_dates ?? []),
         ],
       );
     } else if (this.engine === 'indexeddb') {
-      await this.idbPut<Tache>('taches', tache);
+      await this.idbPut<Tache>('taches', normalized);
     } else {
       const all = this.lsGetAll<Tache>('taches');
-      all.push(tache);
+      all.push(normalized);
+      this.lsSetAll('taches', all);
+    }
+    this.markBackupDone();
+  }
+
+  async updateTache(tache: Tache): Promise<void> {
+    await this.init();
+    const normalized: Tache = {
+      ...tache,
+      jour_semaine: getJourSemaineFromIso(tache.date),
+      frequence: tache.frequence ?? 'ponctuel',
+      date_debut: tache.date_debut ?? tache.date,
+      validations_dates: tache.validations_dates ?? [],
+    };
+
+    if (this.engine === 'sqlite' && this.sqliteDb) {
+      await this.sqliteDb.run(
+        `UPDATE taches
+         SET titre = ?, jour_semaine = ?, date = ?, heure = ?, lieu_wilaya = ?, lieu_personnalise = ?,
+             activite = ?, statut = ?, montant_dzd = ?, frequence = ?, date_debut = ?, validations_dates = ?
+         WHERE id = ?;`,
+        [
+          normalized.titre,
+          normalized.jour_semaine,
+          normalized.date,
+          normalized.heure ?? null,
+          normalized.lieu_wilaya,
+          normalized.lieu_personnalise,
+          normalized.activite,
+          normalized.statut,
+          normalized.montant_dzd ?? null,
+          normalized.frequence,
+          normalized.date_debut,
+          JSON.stringify(normalized.validations_dates),
+          normalized.id,
+        ],
+      );
+    } else if (this.engine === 'indexeddb') {
+      await this.idbPut<Tache>('taches', normalized);
+    } else {
+      const all = this.lsGetAll<Tache>('taches').map((t) =>
+        t.id === normalized.id ? normalized : t,
+      );
       this.lsSetAll('taches', all);
     }
     this.markBackupDone();
@@ -312,40 +416,56 @@ class OfflineDatabaseService {
     this.markBackupDone();
   }
 
+  /**
+   * Coche / décoche une tâche ou une routine quotidienne pour une date précise (sans effacer les jours suivants).
+   */
+  async toggleTacheDoneForDate(id: string, isoDate: string): Promise<Tache[]> {
+    const all = await this.getTaches();
+    const target = all.find((t) => t.id === id);
+    if (!target) return all;
+
+    if (target.frequence === 'quotidien') {
+      const currentDates = new Set(target.validations_dates ?? []);
+      if (currentDates.has(isoDate)) {
+        currentDates.delete(isoDate);
+      } else {
+        currentDates.add(isoDate);
+      }
+      const updatedTask: Tache = {
+        ...target,
+        validations_dates: Array.from(currentDates),
+      };
+      await this.updateTache(updatedTask);
+      return all.map((t) => (t.id === id ? updatedTask : t));
+    }
+
+    const nextStatut: StatutTache = target.statut === 'fait' ? 'a_faire' : 'fait';
+    await this.updateTacheStatut(id, nextStatut);
+    return all.map((t) => (t.id === id ? { ...t, statut: nextStatut } : t));
+  }
+
   async reporterTachesVersDemain(ids: string[]): Promise<Tache[]> {
     await this.init();
-    const tomorrow = getTomorrowIso();
+    const tomorrow = addDaysIso(toIsoDate(new Date()), 1);
+    const tomorrowJour = getJourSemaineFromIso(tomorrow);
     const all = await this.getTaches();
     const updated: Tache[] = [];
 
     for (const t of all) {
-      if (ids.includes(t.id)) {
+      if (ids.includes(t.id) && t.frequence !== 'quotidien') {
         const nextTask: Tache = {
           ...t,
-          jour_semaine: getNextJour(t.jour_semaine),
+          jour_semaine: tomorrowJour,
           date: tomorrow,
-          statut: 'reporte',
+          statut: 'a_faire',
         };
         updated.push(nextTask);
-
-        if (this.engine === 'sqlite' && this.sqliteDb) {
-          await this.sqliteDb.run(
-            'UPDATE taches SET jour_semaine = ?, date = ?, statut = ? WHERE id = ?;',
-            [nextTask.jour_semaine, nextTask.date, nextTask.statut, nextTask.id],
-          );
-        } else if (this.engine === 'indexeddb') {
-          await this.idbPut<Tache>('taches', nextTask);
-        }
+        await this.updateTache(nextTask);
       } else {
         updated.push(t);
       }
     }
 
-    if (this.engine === 'localstorage') {
-      this.lsSetAll('taches', updated);
-    }
-
-    this.markBackupDone();
     return updated;
   }
 
@@ -362,17 +482,11 @@ class OfflineDatabaseService {
     }
 
     if (this.engine === 'indexeddb' && this.idb) {
-      await new Promise<void>((resolve, reject) => {
-        const tx = this.idb!.transaction('taches', 'readwrite');
-        const store = tx.objectStore('taches');
-        for (const id of ids) {
-          store.delete(id);
-        }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
+      for (const id of ids) {
+        await this.idbDelete('taches', id);
+      }
       this.markBackupDone();
-      return this.idbGetAll<Tache>('taches');
+      return this.getTaches();
     }
 
     const remaining = this.lsGetAll<Tache>('taches').filter((t) => !idSet.has(t.id));
@@ -399,16 +513,18 @@ class OfflineDatabaseService {
 
   async getFileAudio(): Promise<FileAudio[]> {
     await this.init();
+    let list: FileAudio[];
     if (this.engine === 'sqlite' && this.sqliteDb) {
       const res = await this.sqliteDb.query(
         'SELECT * FROM file_audio ORDER BY cree_le DESC;',
       );
-      return (res.values ?? []) as FileAudio[];
+      list = (res.values ?? []) as FileAudio[];
+    } else if (this.engine === 'indexeddb') {
+      list = await this.idbGetAll<FileAudio>('file_audio');
+    } else {
+      list = this.lsGetAll<FileAudio>('file_audio');
     }
-    if (this.engine === 'indexeddb') {
-      return this.idbGetAll<FileAudio>('file_audio');
-    }
-    return this.lsGetAll<FileAudio>('file_audio');
+    return list.sort((a, b) => b.cree_le.localeCompare(a.cree_le));
   }
 
   async addFileAudio(entry: FileAudio): Promise<void> {
@@ -467,6 +583,24 @@ class OfflineDatabaseService {
       this.lsSetAll('file_audio', all);
     }
     this.markBackupDone();
+  }
+
+  async deleteFileAudio(id: string): Promise<FileAudio[]> {
+    await this.init();
+    if (this.engine === 'sqlite' && this.sqliteDb) {
+      await this.sqliteDb.run('DELETE FROM file_audio WHERE id = ?;', [id]);
+      this.markBackupDone();
+      return this.getFileAudio();
+    }
+    if (this.engine === 'indexeddb' && this.idb) {
+      await this.idbDelete('file_audio', id);
+      this.markBackupDone();
+      return this.getFileAudio();
+    }
+    const remaining = this.lsGetAll<FileAudio>('file_audio').filter((a) => a.id !== id);
+    this.lsSetAll('file_audio', remaining);
+    this.markBackupDone();
+    return remaining;
   }
 
   markBackupDone(): void {

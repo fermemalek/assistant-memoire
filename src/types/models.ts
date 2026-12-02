@@ -16,17 +16,22 @@ export const ACTIVITES: ActiviteType[] = ['Achat', 'Tache', 'Rendez-vous'];
 
 export type StatutTache = 'a_faire' | 'fait' | 'reporte';
 
+export type FrequenceTache = 'ponctuel' | 'quotidien';
+
 export interface Tache {
   id: string;
   titre: string;
   jour_semaine: JourSemaine;
-  date: string; // YYYY-MM-DD
-  heure?: string; // e.g. '18h00'
+  date: string; // YYYY-MM-DD (local)
+  heure?: string; // e.g. '07:00', '18:00'
   lieu_wilaya: string;
   lieu_personnalise: string;
   activite: ActiviteType;
   statut: StatutTache;
   montant_dzd?: number | null;
+  frequence?: FrequenceTache;
+  date_debut?: string; // YYYY-MM-DD pour les routines quotidiennes
+  validations_dates?: string[]; // Dates YYYY-MM-DD validées pour les routines
 }
 
 export interface Lieu {
@@ -53,7 +58,7 @@ export interface FileAudio {
   cree_le: string; // ISO string
 }
 
-export type AppScreen = 'accueil' | 'planning' | 'bilan';
+export type AppScreen = 'accueil' | 'semaine' | 'mois' | 'jour' | 'planning' | 'bilan';
 
 export type PlanningFilterMode = 'Jour' | 'Endroit' | 'Activité';
 

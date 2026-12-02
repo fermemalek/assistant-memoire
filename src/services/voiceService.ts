@@ -163,6 +163,7 @@ class VoiceService {
   async stopRecording(
     currentCity: string,
     manualFallbackText?: string,
+    targetDateIso?: string,
   ): Promise<VoiceStopResult> {
     const durationMs = Math.max(600, Date.now() - this.startTimestamp);
     this.isRecording = false;
@@ -242,7 +243,7 @@ class VoiceService {
       };
     }
 
-    const extracted = await routeToAI(transcript, currentCity, true);
+    const extracted = await routeToAI(transcript, currentCity, true, targetDateIso);
     return {
       audioEntry,
       extracted,
@@ -281,12 +282,16 @@ class VoiceService {
           id: `t-aud-${Date.now()}-${processedCount}`,
           titre: extracted.titre,
           jour_semaine: extracted.jour_semaine,
-          date: new Date().toISOString().slice(0, 10),
+          date: extracted.date,
+          heure: extracted.heure,
           lieu_wilaya: extracted.lieu_wilaya,
           lieu_personnalise: extracted.lieu_personnalise,
           activite: extracted.activite,
           statut: 'a_faire',
           montant_dzd: extracted.montant_dzd,
+          frequence: extracted.frequence,
+          date_debut: extracted.date_debut,
+          validations_dates: [],
         };
         await dbService.addTache(newTask);
         await dbService.updateFileAudioStatut(item.id, 'traite', newTask.id);

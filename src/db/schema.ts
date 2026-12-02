@@ -11,7 +11,10 @@ CREATE TABLE IF NOT EXISTS taches (
   lieu_personnalise TEXT NOT NULL DEFAULT '',
   activite TEXT NOT NULL CHECK(activite IN ('Achat','Tache','Rendez-vous')),
   statut TEXT NOT NULL CHECK(statut IN ('a_faire','fait','reporte')),
-  montant_dzd REAL
+  montant_dzd REAL,
+  frequence TEXT NOT NULL DEFAULT 'ponctuel',
+  date_debut TEXT,
+  validations_dates TEXT DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS lieux (

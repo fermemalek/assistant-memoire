@@ -190,6 +190,112 @@ class GeoRadarService {
   private lastAlertByCity = new Map<string, number>();
   private readonly COOLDOWN_MS = 10 * 60 * 1000; // 10 min par ville
 
+  /**
+   * Appelle réellement @capacitor/geolocation (getCurrentPosition haute précision)
+   * pour détecter la commune/wilaya algérienne la plus proche (Benhar, Aïn Oussara, Djelfa, Alger…).
+   */
+  async locateCurrentCity(): Promise<{
+    city: string;
+    lat: number;
+    lon: number;
+    fromGps: boolean;
+  } | null> {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        await Geolocation.requestPermissions();
+      }
+      const pos = await Geolocation.getCurrentPosition({
+        enableHighAccuracy: true,
+        timeout: 8000,
+        maximumAge: 15000,
+      });
+      const lat = pos.coords.latitude;
+      const lon = pos.coords.longitude;
+
+      // Priorité aux communes de terrain (Benhar, Aïn Oussara) dans un rayon de 25 km
+      let bestCommune: Lieu | null = null;
+      let bestCommuneDist = Infinity;
+      let bestWilaya: Lieu | null = null;
+      let bestWilayaDist = Infinity;
+
+      for (const lieu of LIEUX_ALGERIE) {
+        const d = haversineDistanceMeters(lat, lon, lieu.latitude, lieu.longitude);
+        if (lieu.type === 'commune' && d < bestCommuneDist) {
+          bestCommuneDist = d;
+          bestCommune = lieu;
+        } else if (lieu.type === 'wilaya' && d < bestWilayaDist) {
+          bestWilayaDist = d;
+          bestWilaya = lieu;
+        }
+      }
+
+      const detected =
+        bestCommune && bestCommuneDist <= 25000
+          ? bestCommune
+          : bestWilaya ?? LIEUX_ALGERIE[15];
+
+      return {
+        city: detected.nom,
+        lat,
+        lon,
+        fromGps: true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Programme ou coupe (si mode Repos actif) les notifications locales quotidiennes
+   * pour toutes les routines (frequence === 'quotidien') ayant une heure définie.
+   */
+  async syncDailyRoutineNotifications(taches: Tache[], isRestMode: boolean): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+
+    try {
+      const pending = await LocalNotifications.getPending();
+      const routineNotifIds = pending.notifications
+        .filter((n) => n.id >= 50000 && n.id < 60000)
+        .map((n) => ({ id: n.id }));
+
+      if (routineNotifIds.length > 0) {
+        await LocalNotifications.cancel({ notifications: routineNotifIds });
+      }
+
+      if (isRestMode) return;
+
+      const routines = taches.filter((t) => t.frequence === 'quotidien' && t.heure);
+      if (routines.length === 0) return;
+
+      await LocalNotifications.requestPermissions();
+
+      const notifications = routines
+        .map((r, index) => {
+          const match = r.heure?.match(/^(\d{1,2})[h:](\d{2})$/);
+          if (!match) return null;
+          const hour = Number(match[1]);
+          const minute = Number(match[2]);
+          return {
+            id: 50000 + (index % 9000),
+            title: `Rappel quotidien (${r.heure})`,
+            body: r.titre,
+            schedule: {
+              on: { hour, minute },
+              repeats: true,
+              allowWhileIdle: true,
+            },
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+      if (notifications.length > 0) {
+        await LocalNotifications.schedule({ notifications });
+      }
+    } catch {
+      // Ignore sur navigateur / permissions refusées
+    }
+  }
+
   async startWatching(
     getContext: () => { taches: Tache[]; isRestMode: boolean },
     onCityDetected: (cityName: string) => void,

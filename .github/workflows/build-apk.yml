@@ -1,36 +1,44 @@
-name: Build Android Debug APK
+name: Build Android APK (Assistant Memoire)
 
 on:
   push:
     branches:
       - main
       - master
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 jobs:
   build-apk:
+    name: Build & Publish Android APK (GitHub Releases)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
-      - name: Setup Java 17
+      - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Install dependencies
         run: npm install
 
-      - name: Build web bundle
+      - name: Build web bundle (base=./)
         run: npm run build
 
       - name: Sync Capacitor Android project
@@ -43,12 +51,36 @@ jobs:
       - name: Build Debug APK with Gradle
         working-directory: android
         run: |
+          sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare assistant-memoire.apk for release
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk assistant-memoire.apk
+          ls -lh assistant-memoire.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: assistant-memoire-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: assistant-memoire.apk
           retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish assistant-memoire.apk to GitHub Releases (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Assistant Mémoire — Dernière version Android (APK)
+          body: |
+            Téléchargement direct de la dernière version Android d'**Assistant Mémoire** (build automatique sur `${{ github.sha }}`).
+
+            **Installation :**
+            1. Téléchargez **`assistant-memoire.apk`** directement sur votre téléphone Android (pas besoin de décompresser).
+            2. Ouvrez le fichier et autorisez l'installation depuis des sources inconnues si demandé.
+            3. Appuyez 3 secondes sur la barre d'état du haut pour ouvrir le **Menu Technique Caché**.
+          files: assistant-memoire.apk
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

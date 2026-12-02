@@ -3,13 +3,14 @@ import {
   Calendar,
   CalendarDays,
   Check,
-  Clock,
+  CheckCircle2,
   Cloud,
   CloudFog,
   CloudLightning,
   CloudRain,
   CloudSun,
   Compass,
+  Edit3,
   Mic,
   Moon,
   Navigation,
@@ -17,13 +18,12 @@ import {
   Plus,
   RefreshCw,
   Repeat,
+  ShieldAlert,
   Snowflake,
-  Sparkles,
   Sun,
   Trash2,
   Wand2,
   WifiOff,
-  Wind,
 } from 'lucide-react';
 import type { FileAudio, Lieu, Tache } from '../types/models';
 import type { ExtractedTaskPayload } from '../services/aiRouter';
@@ -73,19 +73,19 @@ interface HomeScreenProps {
 function WeatherGlyph({ icon }: { icon: WeatherIconKind }) {
   switch (icon) {
     case 'sun':
-      return <Sun className="h-9 w-9 text-amber-500" />;
+      return <Sun className="h-10 w-10 text-amber-500 fill-amber-100" />;
     case 'partly-cloudy':
-      return <CloudSun className="h-9 w-9 text-amber-500" />;
+      return <CloudSun className="h-10 w-10 text-amber-500" />;
     case 'cloudy':
-      return <Cloud className="h-9 w-9 text-slate-500" />;
+      return <Cloud className="h-10 w-10 text-slate-500" />;
     case 'fog':
-      return <CloudFog className="h-9 w-9 text-slate-500" />;
+      return <CloudFog className="h-10 w-10 text-slate-500" />;
     case 'rain':
-      return <CloudRain className="h-9 w-9 text-sky-600" />;
+      return <CloudRain className="h-10 w-10 text-sky-600" />;
     case 'storm':
-      return <CloudLightning className="h-9 w-9 text-indigo-700" />;
+      return <CloudLightning className="h-10 w-10 text-indigo-700" />;
     case 'snow':
-      return <Snowflake className="h-9 w-9 text-sky-500" />;
+      return <Snowflake className="h-10 w-10 text-sky-500" />;
   }
 }
 
@@ -132,10 +132,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       .sort((a, b) => normalizeHeureForSort(a.heure).localeCompare(normalizeHeureForSort(b.heure)));
   }, [taches, todayIso]);
 
-  const doneCount = todayTasks.filter((t) => isTaskDoneOnDate(t, todayIso)).length;
-  const progressPct = todayTasks.length > 0 ? Math.round((doneCount / todayTasks.length) * 100) : 0;
+  const completedCount = todayTasks.filter((t) => isTaskDoneOnDate(t, todayIso)).length;
+  const totalCount = todayTasks.length;
+  const progressPercent = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
 
-  const nextReminder = useMemo(() => {
+  const nextTask = useMemo(() => {
     return todayTasks.find((t) => !isTaskDoneOnDate(t, todayIso)) ?? null;
   }, [todayTasks, todayIso]);
 
@@ -159,6 +160,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     setIsSyncing(true);
     try {
       await onSyncNow();
+      await onRefreshGps();
     } finally {
       setTimeout(() => setIsSyncing(false), 600);
     }
@@ -175,70 +177,75 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   return (
     <div
-      className={`flex h-full flex-col bg-gradient-to-b ${tintClass} text-[#2D3436] select-none`}
+      className={`flex h-full flex-col bg-gradient-to-b ${tintClass} text-[#0F2537] select-none`}
     >
-      {/* Zone défilable principale (En-tête + Météo + Focus + Tâches + Audios) */}
-      <div className="flex-1 overflow-y-auto px-4 pb-4 pt-3 space-y-3.5">
-        {/* EN-TÊTE GPS EN DIRECT (appui long 3s -> Menu Technique caché) */}
+      {/* Zone défilable principale */}
+      <div className="flex-1 overflow-y-auto px-4 pb-6 pt-4 space-y-4">
+        {/* EN-TÊTE HAUT : GPS, SYNCHRO & VILLE (Appui long 3s = Menu Technique caché) */}
         <header
           onPointerDown={startHeaderLongPress}
           onPointerUp={clearHeaderLongPress}
           onPointerLeave={clearHeaderLongPress}
           onPointerCancel={clearHeaderLongPress}
-          className="flex items-center justify-between pt-1"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onOpenTechMenu();
+          }}
+          className="flex items-center justify-between"
         >
-          <div className="flex items-center gap-1.5">
-            {!isOnline && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#EAEAE6] px-2.5 py-1 text-xs font-semibold text-[#2D3436]">
-                <WifiOff className="h-3.5 w-3.5" />
-                Hors-ligne
-              </span>
-            )}
-            {toastMessage && (
-              <span className="inline-flex items-center rounded-full bg-[#0F2537] px-3 py-1 text-xs font-semibold text-white shadow-sm">
-                {toastMessage}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleGpsPress}
+              title="Actualiser la position GPS"
               aria-label="Actualiser la position GPS"
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#0F2537] shadow-sm active:scale-95 transition-transform"
+              className="rounded-full bg-white p-2.5 text-[#0F2537] shadow-sm transition active:scale-95"
             >
               <Navigation
-                className={`h-4 w-4 stroke-[2.2] ${isLocatingGps ? 'animate-pulse text-[#2E7D32]' : ''}`}
+                className={`h-5 w-5 ${isLocatingGps ? 'animate-pulse text-emerald-600' : ''}`}
               />
             </button>
 
             <button
               type="button"
               onClick={handleSyncPress}
-              aria-label="Synchroniser"
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#2D3436] shadow-sm active:scale-95 transition-transform"
+              title="Rafraîchir météo et synchro"
+              aria-label="Rafraîchir"
+              className="rounded-full bg-white p-2.5 text-[#0F2537] shadow-sm transition active:scale-95"
             >
-              <RefreshCw
-                className={`h-4 w-4 stroke-[2] ${isSyncing ? 'animate-spin text-[#0F2537]' : ''}`}
-              />
+              <RefreshCw className={`h-5 w-5 ${isSyncing ? 'animate-spin text-emerald-600' : ''}`} />
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowCityPicker((prev) => !prev)}
-              className="rounded-full bg-white px-3.5 py-1.5 text-sm font-bold text-[#0F2537] shadow-sm active:scale-95 transition-transform"
-            >
-              {currentCity}
-            </button>
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-stone-200 px-2.5 py-1 text-[11px] font-bold text-[#2D3436]">
+                <WifiOff className="h-3.5 w-3.5" />
+                Hors-ligne
+              </span>
+            )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCityPicker((prev) => !prev)}
+            className="flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-semibold tracking-wide text-[#0F2537] shadow-sm transition active:bg-gray-100"
+          >
+            <span>{currentCity}</span>
+            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+          </button>
         </header>
 
-        {/* Sélecteur manuel des 58 wilayas & communes en secours */}
+        {/* Toast discret */}
+        {toastMessage && (
+          <div className="rounded-2xl bg-[#0F2537] px-4 py-2.5 text-center text-xs font-semibold text-white shadow-sm">
+            {toastMessage}
+          </div>
+        )}
+
+        {/* Sélecteur manuel des 58 wilayas en secours */}
         {showCityPicker && (
-          <div className="rounded-2xl border border-stone-200 bg-white p-3 shadow-card">
+          <div className="rounded-3xl border border-gray-100 bg-white p-3.5 shadow-sm">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#636E72]">
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
                 Choisir une wilaya ({lieux.length} lieux)
               </span>
               <button
@@ -263,7 +270,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-semibold ${
                       active
                         ? 'bg-[#0F2537] text-white'
-                        : 'bg-[#F7F7F5] text-[#2D3436] hover:bg-[#EAEAE6]'
+                        : 'bg-[#F7F7F5] text-[#2D3436] hover:bg-gray-200/70'
                     }`}
                   >
                     <span className="truncate">
@@ -288,7 +295,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <div>
                 <p className="text-sm font-bold leading-tight">Mode Repos activé</p>
                 <p className="text-xs text-[#2D3436]/80">
-                  Toutes les alertes et notifications quotidiennes sont coupées.
+                  Alertes GPS et notifications quotidiennes en pause.
                 </p>
               </div>
             </div>
@@ -302,11 +309,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         )}
 
-        {/* Validation éclair 3 secondes */}
+        {/* Validation éclair 3 secondes sans friction */}
         {flashTask && (
           <div
             role="status"
-            className="flex items-center justify-between gap-3 rounded-2xl bg-[#0F2537] px-4 py-3 text-white shadow-card"
+            className="flex items-center justify-between gap-3 rounded-2xl bg-[#0F2537] px-4 py-3 text-white shadow-md"
           >
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">
@@ -331,7 +338,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {geoAlert && !isRestMode && (
           <div
             role="alert"
-            className="rounded-2xl border border-[#0F2537]/20 bg-white px-4 py-3 shadow-card"
+            className="rounded-2xl border border-[#0F2537]/20 bg-white px-4 py-3 shadow-sm"
           >
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-bold text-[#0F2537]">
@@ -341,12 +348,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <button
                 type="button"
                 onClick={onDismissGeoAlert}
-                className="text-xs font-bold text-[#636E72]"
+                className="text-xs font-bold text-gray-500"
               >
                 OK
               </button>
             </div>
-            <ul className="mt-1.5 space-y-1 text-xs text-[#2D3436]">
+            <ul className="mt-1.5 space-y-1 text-xs text-gray-700">
               {geoAlert.tasks.map((t) => (
                 <li key={t.id} className="truncate font-medium">
                   • {t.titre}
@@ -356,189 +363,221 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         )}
 
-        {/* SOMMET — Carte Météo & Vent en direct (Open-Meteo + boussole orientée) */}
-        <section className="rounded-3xl bg-white p-4 shadow-card border border-stone-200/70">
+        {/* CARTE MÉTÉO & VENT (Open-Meteo en direct + cache hors-ligne) */}
+        <section className="relative overflow-hidden rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
           {weather ? (
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F7F7F5]">
-                  <WeatherGlyph icon={weather.icon} />
-                </div>
+            <>
+              <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-2xl font-extrabold text-[#0F2537]">
+                  <div className="flex items-center gap-3">
+                    <WeatherGlyph icon={weather.icon} />
+                    <span className="text-3xl font-bold tracking-tight text-[#0F2537]">
                       {weather.temperatureC}°C
                     </span>
-                    <span className="text-sm font-semibold text-[#2D3436]">
-                      {weather.label}
-                    </span>
                   </div>
-                  <p className="text-[11px] font-medium text-[#636E72]">
-                    {weather.city} · Relevé {formatHourFromIsoTimestamp(weather.updatedAt)}
-                    {weather.fromCache ? ' (cache hors-ligne)' : ''}
+                  <h3 className="mt-2 font-semibold text-gray-900">{weather.label}</h3>
+                  <p className="text-xs text-gray-500">
+                    Ressenti : {weather.feelsLikeC}°C • Relevé{' '}
+                    {formatHourFromIsoTimestamp(weather.updatedAt)}
+                    {weather.fromCache ? ' (cache)' : ''}
                   </p>
+                </div>
+
+                <div className="flex flex-col items-end gap-2">
+                  <div className="flex gap-3 rounded-2xl border border-gray-100 bg-gray-50 px-3 py-1.5 text-xs">
+                    <div>
+                      <span className="font-bold text-blue-600">↓ Min</span> {weather.minTempC}°
+                    </div>
+                    <div>
+                      <span className="font-bold text-rose-600">↑ Max</span> {weather.maxTempC}°
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 rounded-xl bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
+                    <span>🌅 {weather.sunrise}</span>
+                    <span>|</span>
+                    <span>🌇 {weather.sunset}</span>
+                  </div>
                 </div>
               </div>
 
-              {/* Boussole de direction exacte du vent + vitesse km/h */}
-              <div className="flex flex-col items-center rounded-2xl bg-[#F7F7F5] px-3 py-2">
-                <div className="relative flex h-9 w-9 items-center justify-center rounded-full border border-[#0F2537]/20 bg-white">
-                  <Compass className="h-8 w-8 text-[#0F2537]/15" />
+              {/* Bandeau vent / pulvérisation + boussole direction exacte */}
+              <div
+                className={`-mx-5 -mb-5 mt-4 flex items-center justify-between px-5 py-3 text-xs font-medium text-white ${
+                  weather.isHighWind
+                    ? 'bg-gradient-to-r from-orange-600 to-amber-600'
+                    : 'bg-gradient-to-r from-emerald-600 to-teal-600'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ShieldAlert
+                    className={`h-4 w-4 shrink-0 text-white ${
+                      weather.isHighWind ? 'animate-bounce' : ''
+                    }`}
+                  />
+                  <span className="truncate">{weather.sprayWarning}</span>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5 rounded-lg bg-black/20 px-2.5 py-1 font-bold">
                   <span
-                    aria-label={`Direction du vent ${weather.windCardinal}`}
-                    className="absolute text-[#0F2537] transition-transform duration-500"
+                    className="inline-flex items-center justify-center transition-transform duration-500"
                     style={{ transform: `rotate(${weather.windDirectionDeg}deg)` }}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M12 2L16.5 19L12 15.5L7.5 19L12 2Z" />
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12 2L17 20L12 16L7 20L12 2Z" />
                     </svg>
                   </span>
-                </div>
-                <div className="mt-1 flex items-center gap-1 text-[11px] font-bold text-[#0F2537]">
-                  <Wind className="h-3 w-3" />
                   <span>
                     {weather.windSpeedKmh} km/h {weather.windCardinal}
                   </span>
                 </div>
               </div>
-            </div>
+            </>
           ) : (
-            <div className="flex items-center justify-between text-xs font-medium text-[#636E72]">
-              <span>Météo locale en cours de chargement…</span>
+            <div className="flex items-center justify-between text-xs font-medium text-gray-500">
+              <span>Chargement de la météo en direct…</span>
               <span>{currentCity}</span>
             </div>
           )}
         </section>
 
-        {/* CENTRE — Date exacte du jour + barre de progression douce */}
-        <section className="rounded-3xl bg-white p-4 shadow-card border border-stone-200/70 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#DDF3E4] px-2.5 py-0.5 text-[11px] font-bold text-[#2E7D32]">
-                Aujourd’hui
-              </span>
-              <h1 className="mt-1 text-xl font-extrabold tracking-tight text-[#0F2537]">
-                {formatFrenchFullDate(today)}
-              </h1>
-            </div>
-            <span className="text-xs font-bold text-[#0F2537]">
-              {doneCount}/{todayTasks.length} fait{doneCount > 1 ? 's' : ''}
+        {/* CARTE PROGRESSION, DATE EXACTE & FOCUS PROCHAIN RAPPEL */}
+        <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-emerald-700">
+              Aujourd’hui
+            </span>
+            <span className="text-xs font-semibold text-gray-500">
+              {completedCount}/{totalCount} faits
             </span>
           </div>
 
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EAEAE6]">
+          <h2 className="mb-3 text-xl font-extrabold text-[#0F2537]">
+            {formatFrenchFullDate(today)}
+          </h2>
+
+          {/* Barre de progression douce */}
+          <div className="mb-4 h-2.5 w-full overflow-hidden rounded-full bg-gray-100">
             <div
-              className="h-full rounded-full bg-[#2E7D32] transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
+              className="h-full rounded-full bg-emerald-600 transition-all duration-500"
+              style={{ width: `${progressPercent}%` }}
             />
           </div>
 
-          {/* Carte Focus : Prochain rappel */}
-          {nextReminder ? (
-            <div className="rounded-2xl bg-[#0F2537] p-3.5 text-white">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-sky-200">
-                <span className="inline-flex items-center gap-1 uppercase tracking-wider">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Prochain rappel
+          {/* CARTE FOCUS — PROCHAIN RAPPEL */}
+          {nextTask ? (
+            <button
+              type="button"
+              onClick={() => onEditTask(nextTask)}
+              className="relative block w-full overflow-hidden rounded-2xl bg-[#0F2537] p-4 text-left text-white shadow-md transition active:scale-[0.99]"
+            >
+              <div className="pointer-events-none absolute right-0 top-0 -translate-y-2 translate-x-2 opacity-10">
+                <Compass className="h-24 w-24" />
+              </div>
+              <div className="mb-1 flex items-center justify-between">
+                <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                  ⭐ PROCHAIN RAPPEL
                 </span>
-                {nextReminder.heure && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-white">
-                    <Clock className="h-3 w-3" />
-                    {nextReminder.heure}
+                {nextTask.heure && (
+                  <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-xs">
+                    {nextTask.heure}
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => onEditTask(nextReminder)}
-                className="mt-1.5 block w-full text-left"
-              >
-                <p className="text-base font-bold leading-snug">{nextReminder.titre}</p>
-                <p className="mt-0.5 text-xs text-white/75">
-                  {[
-                    nextReminder.frequence === 'quotidien' ? 'Routine quotidienne' : nextReminder.activite,
-                    nextReminder.lieu_personnalise || nextReminder.lieu_wilaya,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-              </button>
-            </div>
+              <h4 className="line-clamp-1 text-sm font-bold">{nextTask.titre}</h4>
+              <p className="mt-0.5 text-xs text-gray-300">
+                {nextTask.frequence === 'quotidien' ? 'Routine quotidienne' : nextTask.activite} •{' '}
+                {nextTask.lieu_personnalise || nextTask.lieu_wilaya}
+              </p>
+            </button>
           ) : (
-            <div className="rounded-2xl bg-[#DDF3E4]/70 px-4 py-3 text-sm font-semibold text-[#2E7D32]">
+            <div className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
               Bravo ! Toutes vos tâches du jour sont accomplies.
             </div>
           )}
         </section>
 
-        {/* Liste épurée des tâches & routines d'aujourd'hui */}
-        <section className="space-y-2.5">
-          <h2 className="px-1 text-sm font-bold uppercase tracking-wider text-[#636E72]">
-            Programme d’aujourd’hui ({todayTasks.length})
-          </h2>
+        {/* PROGRAMME D'AUJOURD'HUI */}
+        <section>
+          <div className="mb-3 flex items-center justify-between px-1">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+              PROGRAMME D’AUJOURD’HUI ({todayTasks.length})
+            </h3>
+          </div>
 
           {todayTasks.length === 0 ? (
-            <div className="rounded-2xl bg-white px-4 py-5 text-center text-sm text-[#636E72] shadow-card">
-              Aucun rappel prévu aujourd’hui. Appuyez sur <strong>+ Créer</strong> pour en ajouter.
+            <div className="rounded-2xl border border-gray-100 bg-white p-5 text-center text-sm text-gray-500 shadow-sm">
+              Aucun rappel prévu aujourd’hui. Appuyez sur <strong>+ Créer</strong>.
             </div>
           ) : (
-            <div className="space-y-2">
-              {todayTasks.map((tache) => {
-                const isDone = isTaskDoneOnDate(tache, todayIso);
+            <div className="space-y-3">
+              {todayTasks.map((task) => {
+                const completed = isTaskDoneOnDate(task, todayIso);
                 return (
                   <div
-                    key={tache.id}
-                    className="flex items-center gap-3 rounded-2xl bg-white px-3.5 py-3.5 shadow-card border border-stone-200/60"
+                    key={task.id}
+                    className={`flex items-center justify-between rounded-2xl border p-4 shadow-sm transition ${
+                      completed
+                        ? 'border-emerald-200 bg-emerald-50/30'
+                        : 'border-gray-100 bg-white'
+                    }`}
                   >
-                    <button
-                      type="button"
+                    <div
+                      className="flex flex-1 cursor-pointer items-center gap-3.5 min-w-0"
                       onClick={async () => {
                         await triggerHaptic('medium');
-                        await onToggleTaskForToday(tache.id);
+                        await onToggleTaskForToday(task.id);
                       }}
-                      aria-label={isDone ? 'Décocher la tâche' : 'Cocher la tâche'}
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 transition-colors active:scale-90 ${
-                        isDone
-                          ? 'border-[#2E7D32] bg-[#2E7D32] text-white'
-                          : 'border-[#0F2537]/50 bg-white'
-                      }`}
                     >
-                      {isDone && <Check className="h-4 w-4 stroke-[3]" />}
-                    </button>
+                      <button
+                        type="button"
+                        aria-label={completed ? 'Décocher la tâche' : 'Cocher la tâche'}
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition ${
+                          completed
+                            ? 'bg-emerald-600 text-white'
+                            : 'border-2 border-gray-300 bg-white'
+                        }`}
+                      >
+                        {completed && <CheckCircle2 className="h-4 w-4" />}
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onEditTask(tache)}
-                      className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                    >
                       <div className="min-w-0">
-                        <p
-                          className={`text-[15px] font-bold leading-snug ${
-                            isDone ? 'text-[#636E72] line-through' : 'text-[#2D3436]'
+                        <h4
+                          className={`text-sm font-semibold leading-snug ${
+                            completed ? 'text-gray-400 line-through' : 'text-gray-800'
                           }`}
                         >
-                          {tache.titre}
-                        </p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#636E72]">
-                          {tache.frequence === 'quotidien' && (
-                            <span className="inline-flex items-center gap-0.5 rounded-full bg-[#0F2537]/10 px-2 py-0.5 font-bold text-[#0F2537]">
-                              <Repeat className="h-3 w-3" />
+                          {task.titre}
+                        </h4>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-400">
+                          {task.frequence === 'quotidien' && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-[#0F2537]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#0F2537]">
+                              <Repeat className="h-2.5 w-2.5" />
                               Quotidien
                             </span>
                           )}
-                          <span>{tache.lieu_personnalise || tache.lieu_wilaya}</span>
-                          {tache.montant_dzd && (
-                            <span>· {tache.montant_dzd.toLocaleString('fr-DZ')} DA</span>
-                          )}
-                        </div>
+                          <span>{task.lieu_personnalise || task.lieu_wilaya}</span>
+                          {task.montant_dzd ? (
+                            <span>• {task.montant_dzd.toLocaleString('fr-DZ')} DA</span>
+                          ) : null}
+                        </p>
                       </div>
+                    </div>
 
-                      {tache.heure && (
-                        <span className="shrink-0 rounded-lg bg-[#F7F7F5] px-2 py-1 text-xs font-bold text-[#0F2537]">
-                          {tache.heure}
+                    <div className="ml-2 flex shrink-0 items-center gap-1.5">
+                      {task.heure && (
+                        <span className="rounded-xl border border-gray-100 bg-gray-50 px-2.5 py-1 font-mono text-xs font-bold text-gray-600">
+                          {task.heure}
                         </span>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => onEditTask(task)}
+                        aria-label="Modifier la tâche"
+                        className="p-1.5 text-gray-400 transition hover:text-gray-700"
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -546,25 +585,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           )}
         </section>
 
-        {/* Section Messages vocaux enregistrés (X) */}
+        {/* MESSAGES VOCAUX ENREGISTRÉS (file_audio) */}
         {audioList.length > 0 && (
-          <section className="space-y-2.5">
-            <h2 className="flex items-center gap-1.5 px-1 text-sm font-bold uppercase tracking-wider text-[#636E72]">
-              <Mic className="h-4 w-4 text-[#0F2537]" />
-              Messages vocaux enregistrés ({audioList.length})
-            </h2>
+          <section className="space-y-2.5 pb-2">
+            <h3 className="flex items-center gap-1.5 px-1 text-xs font-bold uppercase tracking-wider text-gray-500">
+              <Mic className="h-3.5 w-3.5 text-[#0F2537]" />
+              MESSAGES VOCAUX ENREGISTRÉS ({audioList.length})
+            </h3>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {audioList.map((entry) => (
                 <div
                   key={entry.id}
-                  className="rounded-2xl bg-white p-3.5 shadow-card border border-stone-200/60 space-y-2.5"
+                  className="space-y-2.5 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-sm font-semibold text-[#2D3436]">
+                    <p className="truncate text-sm font-semibold text-gray-800">
                       {entry.transcription || 'Message vocal enregistré'}
                     </p>
-                    <span className="shrink-0 text-xs font-bold text-[#636E72]">
+                    <span className="shrink-0 font-mono text-xs font-bold text-gray-400">
                       {formatHourFromIsoTimestamp(entry.cree_le)}
                     </span>
                   </div>
@@ -573,7 +612,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => onPlayAudio(entry)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-[#0F2537] px-3 py-1.5 text-xs font-bold text-white active:scale-95"
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#0F2537] px-3 py-1.5 text-xs font-semibold text-white active:scale-95"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
                       Écouter
@@ -582,7 +621,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => onConvertAudioToTask(entry)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-[#DDF3E4] px-3 py-1.5 text-xs font-bold text-[#2E7D32] active:scale-95"
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 active:scale-95"
                     >
                       <Wand2 className="h-3.5 w-3.5" />
                       Convertir en tâche
@@ -591,7 +630,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => onDeleteAudio(entry.id)}
-                      className="ml-auto inline-flex items-center gap-1 rounded-xl bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700 active:scale-95"
+                      className="ml-auto inline-flex items-center gap-1 rounded-xl bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 active:scale-95"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       Supprimer
@@ -604,22 +643,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         )}
       </div>
 
-      {/* BAS — Pavé de boutons sculptés en relief 3D (avec safe-area Android) */}
+      {/* PAVÉ DE BOUTONS 3D SCULPTÉS (Fixe en bas + safe-area Android) */}
       <footer
-        className="border-t border-stone-200/80 bg-[#F7F7F5]/95 px-4 pt-3 pb-4 backdrop-blur-sm space-y-2.5"
+        className="border-t border-gray-200/60 bg-[#F7F7F5]/95 px-4 pt-3.5 pb-4 shadow-lg backdrop-blur-md"
         style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
       >
-        {/* Ligne 1 : Semaine | Mois | + Créer (boutons 3D sculptés) */}
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="mb-2.5 grid grid-cols-3 gap-2.5">
           <button
             type="button"
             onClick={async () => {
               await triggerHaptic('light');
               onOpenWeek();
             }}
-            className="flex h-13 items-center justify-center gap-1.5 rounded-2xl border border-stone-300 border-b-4 border-b-[#0F2537]/40 bg-white py-3 text-sm font-extrabold text-[#0F2537] shadow-md transition-all active:translate-y-[2px] active:border-b-2"
+            className="flex items-center justify-center gap-1.5 rounded-2xl border border-gray-100 bg-white px-3 py-3 text-sm font-semibold text-gray-800 shadow-[0_4px_0_0_#e5e7eb] transition hover:bg-gray-50 active:translate-y-1 active:shadow-none"
           >
-            <CalendarDays className="h-4 w-4" />
+            <CalendarDays className="h-4 w-4 text-emerald-600" />
             <span>Semaine</span>
           </button>
 
@@ -629,9 +667,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               await triggerHaptic('light');
               onOpenMonth();
             }}
-            className="flex h-13 items-center justify-center gap-1.5 rounded-2xl border border-stone-300 border-b-4 border-b-[#0F2537]/40 bg-white py-3 text-sm font-extrabold text-[#0F2537] shadow-md transition-all active:translate-y-[2px] active:border-b-2"
+            className="flex items-center justify-center gap-1.5 rounded-2xl border border-gray-100 bg-white px-3 py-3 text-sm font-semibold text-gray-800 shadow-[0_4px_0_0_#e5e7eb] transition hover:bg-gray-50 active:translate-y-1 active:shadow-none"
           >
-            <Calendar className="h-4 w-4" />
+            <Calendar className="h-4 w-4 text-blue-600" />
             <span>Mois</span>
           </button>
 
@@ -641,14 +679,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               await triggerHaptic('medium');
               onOpenCreate();
             }}
-            className="flex h-13 items-center justify-center gap-1 rounded-2xl border border-[#1B5E20] border-b-4 border-b-[#1B5E20] bg-[#2E7D32] py-3 text-sm font-extrabold text-white shadow-md transition-all active:translate-y-[2px] active:border-b-2"
+            className="flex items-center justify-center gap-1 rounded-2xl bg-emerald-700 px-3 py-3 text-sm font-semibold text-white shadow-[0_4px_0_0_#14532d] transition hover:bg-emerald-800 active:translate-y-1 active:shadow-none"
           >
-            <Plus className="h-4 w-4 stroke-[3]" />
+            <Plus className="h-4 w-4" />
             <span>Créer</span>
           </button>
         </div>
 
-        {/* Ligne 2 : Bilan | Repos */}
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
@@ -656,7 +693,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               await triggerHaptic('medium');
               onOpenBilan();
             }}
-            className="flex h-12 items-center justify-center rounded-2xl border-b-4 border-b-[#071420] bg-[#0F2537] text-base font-bold text-white shadow-md transition-all active:translate-y-[2px] active:border-b-2"
+            className="rounded-xl bg-[#0F2537] px-4 py-2.5 text-xs font-semibold tracking-wide text-white shadow-[0_3px_0_0_#07121b] transition hover:bg-[#16334a] active:translate-y-0.5 active:shadow-none"
           >
             Bilan
           </button>
@@ -667,10 +704,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               await triggerHaptic('medium');
               onToggleRestMode();
             }}
-            className={`flex h-12 items-center justify-center rounded-2xl border-b-4 text-base font-bold text-white shadow-md transition-all active:translate-y-[2px] active:border-b-2 ${
+            className={`rounded-xl px-4 py-2.5 text-xs font-semibold tracking-wide text-white transition active:translate-y-0.5 active:shadow-none ${
               isRestMode
-                ? 'border-b-[#1B5E20] bg-[#2E7D32]'
-                : 'border-b-[#2D3436] bg-[#4D4F4E]'
+                ? 'bg-emerald-700 shadow-[0_3px_0_0_#14532d]'
+                : 'bg-gray-600 shadow-[0_3px_0_0_#374151] hover:bg-gray-700'
             }`}
           >
             {isRestMode ? 'Repos actif' : 'Repos'}

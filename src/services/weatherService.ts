@@ -16,17 +16,24 @@ export interface WeatherSnapshot {
   latitude: number;
   longitude: number;
   temperatureC: number;
+  feelsLikeC: number;
+  minTempC: number;
+  maxTempC: number;
+  sunrise: string;
+  sunset: string;
   windSpeedKmh: number;
   windDirectionDeg: number;
   windCardinal: CardinalDirection;
   weatherCode: number;
   label: string;
   icon: WeatherIconKind;
+  sprayWarning: string;
+  isHighWind: boolean;
   updatedAt: string; // ISO string
   fromCache?: boolean;
 }
 
-const WEATHER_CACHE_KEY = 'assistant_memoire_weather_cache_v1';
+const WEATHER_CACHE_KEY = 'assistant_memoire_weather_cache_v2';
 
 export function degreesToCardinal(deg: number): CardinalDirection {
   const normalized = ((deg % 360) + 360) % 360;
@@ -37,7 +44,7 @@ export function degreesToCardinal(deg: number): CardinalDirection {
 
 function decodeWmoCode(code: number): { label: string; icon: WeatherIconKind } {
   if (code === 0) return { label: 'Ciel dégagé', icon: 'sun' };
-  if (code === 1 || code === 2) return { label: 'Peu nuageux', icon: 'partly-cloudy' };
+  if (code === 1 || code === 2) return { label: 'Partiellement nuageux', icon: 'partly-cloudy' };
   if (code === 3) return { label: 'Couvert', icon: 'cloudy' };
   if (code === 45 || code === 48) return { label: 'Brouillard', icon: 'fog' };
   if (code >= 51 && code <= 67) return { label: 'Pluie légère', icon: 'rain' };
@@ -45,6 +52,12 @@ function decodeWmoCode(code: number): { label: string; icon: WeatherIconKind } {
   if (code >= 80 && code <= 82) return { label: 'Averses', icon: 'rain' };
   if (code >= 95) return { label: 'Orage', icon: 'storm' };
   return { label: 'Temps variable', icon: 'partly-cloudy' };
+}
+
+function extractHHMM(isoDateTime?: string, fallback = '--:--'): string {
+  if (!isoDateTime) return fallback;
+  const idx = isoDateTime.indexOf('T');
+  return idx >= 0 ? isoDateTime.slice(idx + 1, idx + 6) : fallback;
 }
 
 export function loadCachedWeather(): WeatherSnapshot | null {
@@ -85,7 +98,7 @@ export function getCoordinatesForCity(cityName: string): { lat: number; lon: num
 }
 
 /**
- * Récupère la météo & le vent en direct via Open-Meteo (gratuit, sans clé API)
+ * Récupère la météo, le vent, min/max et lever/coucher du soleil via Open-Meteo (gratuit, sans clé API)
  * avec repli automatique sur le cache local en zone blanche.
  */
 export async function fetchLiveWeather(
@@ -100,7 +113,8 @@ export async function fetchLiveWeather(
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${latitude.toFixed(4)}` +
       `&longitude=${longitude.toFixed(4)}` +
-      `&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m&timezone=auto`;
+      `&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m` +
+      `&daily=temperature_2m_min,temperature_2m_max,sunrise,sunset&forecast_days=1&timezone=auto`;
 
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) {
@@ -110,9 +124,16 @@ export async function fetchLiveWeather(
     const data = (await res.json()) as {
       current?: {
         temperature_2m?: number;
+        apparent_temperature?: number;
         weather_code?: number;
         wind_speed_10m?: number;
         wind_direction_10m?: number;
+      };
+      daily?: {
+        temperature_2m_min?: number[];
+        temperature_2m_max?: number[];
+        sunrise?: string[];
+        sunset?: string[];
       };
     };
 
@@ -122,19 +143,34 @@ export async function fetchLiveWeather(
 
     const code = Number(data.current.weather_code ?? 0);
     const windDeg = Number(data.current.wind_direction_10m ?? 0);
+    const windSpeed = Math.round(Number(data.current.wind_speed_10m ?? 0));
+    const temp = Math.round(Number(data.current.temperature_2m ?? 20) * 10) / 10;
+    const feels = Math.round(Number(data.current.apparent_temperature ?? temp) * 10) / 10;
+    const minT = Math.round(Number(data.daily?.temperature_2m_min?.[0] ?? temp - 4) * 10) / 10;
+    const maxT = Math.round(Number(data.daily?.temperature_2m_max?.[0] ?? temp + 5) * 10) / 10;
     const decoded = decodeWmoCode(code);
+    const isHighWind = windSpeed >= 15;
 
     const snapshot: WeatherSnapshot = {
       city,
       latitude,
       longitude,
-      temperatureC: Math.round(Number(data.current.temperature_2m ?? 20)),
-      windSpeedKmh: Math.round(Number(data.current.wind_speed_10m ?? 0)),
+      temperatureC: temp,
+      feelsLikeC: feels,
+      minTempC: minT,
+      maxTempC: maxT,
+      sunrise: extractHHMM(data.daily?.sunrise?.[0], '07:30'),
+      sunset: extractHHMM(data.daily?.sunset?.[0], '17:45'),
+      windSpeedKmh: windSpeed,
       windDirectionDeg: Math.round(windDeg),
       windCardinal: degreesToCardinal(windDeg),
       weatherCode: code,
       label: decoded.label,
       icon: decoded.icon,
+      isHighWind,
+      sprayWarning: isHighWind
+        ? 'Pulvérisation déconseillée — vent fort'
+        : 'Conditions calmes — vent favorable',
       updatedAt: new Date().toISOString(),
       fromCache: false,
     };

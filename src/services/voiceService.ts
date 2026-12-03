@@ -4,7 +4,7 @@ import { routeToAI, type ExtractedTaskPayload } from './aiRouter';
 import type { FileAudio, Tache } from '../types/models';
 
 export interface VoiceStopResult {
-  audioEntry: FileAudio;
+  audioEntry: FileAudio | null;
   extracted: ExtractedTaskPayload | null;
   queuedOffline: boolean;
 }
@@ -213,12 +213,8 @@ class VoiceService {
     // Son de confirmation discret
     playConfirmTone();
 
-    const transcript = (
-      manualFallbackText?.trim() ||
-      this.liveTranscript.trim() ||
-      `Mémo vocal enregistré à ${currentCity}`
-    ).trim();
-
+    const rawTranscript = (manualFallbackText?.trim() || this.liveTranscript.trim()).trim();
+    const hasValidTranscript = rawTranscript.length > 0;
     const online = await this.isNetworkConnected();
 
     const audioEntry: FileAudio = {
@@ -227,15 +223,17 @@ class VoiceService {
       chemin_fichier: `offline_notes/note_${Date.now()}.webm`,
       donnees_base64: base64Audio,
       mime_type: mimeType,
-      transcription: transcript,
+      transcription: hasValidTranscript ? rawTranscript : null,
       duree_ms: durationMs,
-      statut: online ? 'traite' : 'en_attente',
+      statut: 'en_attente',
       cree_le: new Date().toISOString(),
     };
 
+    // Sauvegarde de sécurité avant tentative d'analyse
     await dbService.addFileAudio(audioEntry);
 
-    if (!online) {
+    // Hors-ligne strict ou échec de transcription : on conserve l'audio brut dans file_audio
+    if (!online || !hasValidTranscript) {
       return {
         audioEntry,
         extracted: null,
@@ -243,12 +241,23 @@ class VoiceService {
       };
     }
 
-    const extracted = await routeToAI(transcript, currentCity, true, targetDateIso);
-    return {
-      audioEntry,
-      extracted,
-      queuedOffline: false,
-    };
+    try {
+      const extracted = await routeToAI(rawTranscript, currentCity, true, targetDateIso);
+      // Analyse et transformation réussies -> suppression automatique de l'audio brut de file_audio
+      await dbService.deleteFileAudio(audioEntry.id);
+      return {
+        audioEntry: null,
+        extracted,
+        queuedOffline: false,
+      };
+    } catch {
+      await dbService.updateFileAudioStatut(audioEntry.id, 'erreur');
+      return {
+        audioEntry: { ...audioEntry, statut: 'erreur' },
+        extracted: null,
+        queuedOffline: true,
+      };
+    }
   }
 
   async isNetworkConnected(): Promise<boolean> {
@@ -276,7 +285,8 @@ class VoiceService {
 
     for (const item of pending) {
       try {
-        const text = item.transcription?.trim() || `Mémo vocal à ${fallbackCity}`;
+        const text = item.transcription?.trim();
+        if (!text) continue;
         const extracted = await routeToAI(text, fallbackCity, true);
         const newTask: Tache = {
           id: `t-aud-${Date.now()}-${processedCount}`,
@@ -294,7 +304,8 @@ class VoiceService {
           validations_dates: [],
         };
         await dbService.addTache(newTask);
-        await dbService.updateFileAudioStatut(item.id, 'traite', newTask.id);
+        // Supprime automatiquement l'audio brut une fois converti avec succès
+        await dbService.deleteFileAudio(item.id);
         onTaskCreated(newTask);
         processedCount += 1;
       } catch {

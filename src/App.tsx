@@ -278,13 +278,16 @@ export const App: React.FC = () => {
   const handleStopVoiceAndSave = async (targetDateIso: string) => {
     setIsRecording(false);
     const result = await voiceService.stopRecording(currentCity, undefined, targetDateIso);
-    setAudioQueue((prev) => [result.audioEntry, ...prev]);
 
     if (result.queuedOffline || !result.extracted) {
-      showToast('Audio sauvegardé hors-ligne');
+      if (result.audioEntry) {
+        setAudioQueue((prev) => [result.audioEntry!, ...prev]);
+      }
+      showToast('Audio conservé (hors-ligne ou transcription impossible)');
       return;
     }
 
+    // L'audio brut a déjà été supprimé de file_audio par voiceService après conversion réussie
     scheduleFlashValidation(result.extracted);
   };
 
@@ -324,12 +327,10 @@ export const App: React.FC = () => {
       validations_dates: [],
     };
     await dbService.addTache(newTask);
-    await dbService.updateFileAudioStatut(entry.id, 'traite', newTask.id);
+    const remainingAudio = await dbService.deleteFileAudio(entry.id);
     setTaches((prev) => [newTask, ...prev]);
-    setAudioQueue((prev) =>
-      prev.map((a) => (a.id === entry.id ? { ...a, statut: 'traite', tache_id: newTask.id } : a)),
-    );
-    showToast('Audio converti en tâche');
+    setAudioQueue(remainingAudio);
+    showToast('Audio converti en tâche et nettoyé');
   };
 
   const handleDeleteAudio = async (id: string) => {
@@ -369,6 +370,10 @@ export const App: React.FC = () => {
   }
 
   const todayIso = toIsoDate(new Date());
+  // Affiche uniquement les audios en attente ou en erreur (hors-ligne strict / échec transcription)
+  const unresolvedAudioList = audioQueue.filter(
+    (a) => a.statut === 'en_attente' || a.statut === 'erreur',
+  );
 
   return (
     <div className="mx-auto h-full w-full max-w-md overflow-hidden bg-[#F7F7F5] shadow-sm">
@@ -377,7 +382,7 @@ export const App: React.FC = () => {
           currentCity={currentCity}
           lieux={lieux}
           taches={taches}
-          audioList={audioQueue}
+          audioList={unresolvedAudioList}
           weather={weather}
           isLocatingGps={isLocatingGps}
           isRestMode={isRestMode}
@@ -440,7 +445,7 @@ export const App: React.FC = () => {
           isoDate={selectedDateIso}
           backLabel={dayOriginScreen === 'semaine' ? 'Semaine' : 'Calendrier'}
           taches={taches}
-          audioList={audioQueue}
+          audioList={unresolvedAudioList}
           onBack={() => setScreen(dayOriginScreen)}
           onAddForDay={(iso) => setCreateModalDateIso(iso)}
           onToggleTaskForDate={handleToggleTaskForDate}

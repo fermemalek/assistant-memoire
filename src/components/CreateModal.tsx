@@ -165,7 +165,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
               <p className="mt-3 text-center text-xs font-medium text-[#636E72]">
                 Appuyez pour dicter en français, arabe ou darja
                 <br />
-                (enregistré dans vos audios même hors-ligne)
+                (converti automatiquement en tâche · audio gardé seulement si hors-ligne)
               </p>
             )}
           </div>

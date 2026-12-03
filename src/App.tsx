@@ -8,6 +8,7 @@ import { BilanScreen } from './components/BilanScreen';
 import { TechMenuModal } from './components/TechMenuModal';
 import { CreateModal } from './components/CreateModal';
 import { TaskEditModal } from './components/TaskEditModal';
+import { VoiceConfirmModal } from './components/VoiceConfirmModal';
 import { routeToAI, type ExtractedTaskPayload } from './services/aiRouter';
 import { voiceService } from './services/voiceService';
 import { geoRadarService, type GeoAlertEvent } from './services/geoRadarService';
@@ -62,6 +63,10 @@ export const App: React.FC = () => {
   const [isTechMenuOpen, setIsTechMenuOpen] = useState<boolean>(false);
   const [createModalDateIso, setCreateModalDateIso] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<Tache | null>(null);
+  const [pendingVoiceDraft, setPendingVoiceDraft] = useState<{
+    draft: ExtractedTaskPayload;
+    sourceAudioId?: string;
+  } | null>(null);
 
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestContextRef = useRef<{ taches: Tache[]; isRestMode: boolean; currentCity: string }>({
@@ -287,8 +292,30 @@ export const App: React.FC = () => {
       return;
     }
 
-    // L'audio brut a déjà été supprimé de file_audio par voiceService après conversion réussie
-    scheduleFlashValidation(result.extracted);
+    // Montre la tâche extraite à l'utilisateur pour validation avant programmation
+    setPendingVoiceDraft({ draft: result.extracted });
+  };
+
+  const handleConfirmVoiceDraft = async (validatedTask: Tache) => {
+    await dbService.addTache(validatedTask);
+    setTaches((prev) => [validatedTask, ...prev]);
+
+    if (pendingVoiceDraft?.sourceAudioId) {
+      const remainingAudio = await dbService.deleteFileAudio(pendingVoiceDraft.sourceAudioId);
+      setAudioQueue(remainingAudio);
+    }
+
+    setPendingVoiceDraft(null);
+    showToast(
+      validatedTask.frequence === 'quotidien'
+        ? `Routine validée et programmée (${validatedTask.heure || 'chaque jour'})`
+        : 'Tâche validée et programmée',
+    );
+  };
+
+  const handleCancelVoiceDraft = () => {
+    setPendingVoiceDraft(null);
+    showToast('Programmation annulée');
   };
 
   const handleCreateFromText = async (input: {
@@ -311,26 +338,8 @@ export const App: React.FC = () => {
   const handleConvertAudioToTask = async (entry: FileAudio) => {
     const phrase = entry.transcription?.trim() || `Mémo vocal à ${currentCity}`;
     const extracted = await routeToAI(phrase, currentCity, isOnline);
-    const newTask: Tache = {
-      id: `t-conv-${Date.now()}`,
-      titre: extracted.titre,
-      jour_semaine: extracted.jour_semaine,
-      date: extracted.date,
-      heure: extracted.heure,
-      lieu_wilaya: extracted.lieu_wilaya,
-      lieu_personnalise: extracted.lieu_personnalise,
-      activite: extracted.activite,
-      statut: 'a_faire',
-      montant_dzd: extracted.montant_dzd,
-      frequence: extracted.frequence,
-      date_debut: extracted.date_debut,
-      validations_dates: [],
-    };
-    await dbService.addTache(newTask);
-    const remainingAudio = await dbService.deleteFileAudio(entry.id);
-    setTaches((prev) => [newTask, ...prev]);
-    setAudioQueue(remainingAudio);
-    showToast('Audio converti en tâche et nettoyé');
+    // Montre d'abord à l'utilisateur pour validation ; l'audio ne sera supprimé qu'une fois validé
+    setPendingVoiceDraft({ draft: extracted, sourceAudioId: entry.id });
   };
 
   const handleDeleteAudio = async (id: string) => {
@@ -348,7 +357,7 @@ export const App: React.FC = () => {
 
   const handleSimulateVoicePhrase = async (phrase: string) => {
     const extracted = await routeToAI(phrase, currentCity, isOnline);
-    scheduleFlashValidation(extracted);
+    setPendingVoiceDraft({ draft: extracted });
   };
 
   const handleSimulateGpsApproach = async (city: string, speedKmh: number) => {
@@ -483,6 +492,13 @@ export const App: React.FC = () => {
         onClose={() => setEditingTask(null)}
         onSave={handleSaveEditedTask}
         onDelete={(id) => handleDeleteTasks([id])}
+      />
+
+      <VoiceConfirmModal
+        draft={pendingVoiceDraft?.draft ?? null}
+        lieux={lieux}
+        onCancel={handleCancelVoiceDraft}
+        onConfirm={handleConfirmVoiceDraft}
       />
 
       <TechMenuModal

@@ -207,8 +207,8 @@ function cleanSmartTitle(raw: string): string {
   let cleaned = raw
     .replace(/(اليوم|كل يوم|كل نهار|يوميا|يوميًا|غدوة|غدا|غداً)/g, ' ')
     .replace(/\b(chaque jour|tous les jours|tout les jours|koul youm|koul nhar)\b/gi, ' ')
-    .replace(/\b(?:à|a)\s*\d{1,2}\s*[hH:]\s*\d{0,2}\b/gi, ' ')
-    .replace(/\b\d{1,2}\s*[hH:]\s*\d{2}\b/gi, ' ')
+    .replace(/(?:^|\s)(?:à|a)\s*\d{1,2}\s*[hH:]\s*\d{0,2}\b/gi, ' ')
+    .replace(/\b\d{1,2}\s*[hH:]\s*\d{0,2}\b/gi, ' ')
     .replace(
       /\b(fais[- ]moi rappeler de|fais[- ]moi penser à|rappelle[- ]moi de|rappelle[- ]moi d'|pense à|lazem|khassni)\b/gi,
       ' ',
@@ -340,7 +340,7 @@ export async function routeToAI(
   const model =
     config.provider === 'deepseek'
       ? config.model || 'deepseek-chat'
-      : config.model || 'qwen/qwen-2.5-72b-instruct:free';
+      : config.model || 'openrouter/free';
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);

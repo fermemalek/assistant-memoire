@@ -92,7 +92,7 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
       model:
         provider === 'deepseek'
           ? 'deepseek-chat'
-          : 'qwen/qwen-2.5-72b-instruct:free',
+          : 'openrouter/free',
     }));
   };
 

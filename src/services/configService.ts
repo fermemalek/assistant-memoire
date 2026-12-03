@@ -13,7 +13,7 @@ const CONFIG_STORAGE_KEY = 'assistant_memoire_tech_config_v1';
 export const DEFAULT_TECH_CONFIG: TechConfig = {
   provider: 'openrouter',
   apiKey: '',
-  model: 'qwen/qwen-2.5-72b-instruct:free',
+  model: 'openrouter/free',
   backupWebhookUrl: '',
   backupEmail: '',
 };

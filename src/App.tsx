@@ -190,9 +190,9 @@ export const App: React.FC = () => {
   }, [taches, isRestMode, isReady, showToast]);
 
   // Synchronisation cloud optionnelle (Supabase) : le stockage local reste prioritaire
-  const runCloudSync = useCallback(async (): Promise<SyncResult> => {
-    const result = await syncWithSupabase();
-    if (result.pulled > 0) {
+  const runCloudSync = useCallback(async (forceFull = false): Promise<SyncResult> => {
+    const result = await syncWithSupabase(forceFull);
+    if (result.pulled > 0 || forceFull) {
       const [freshTaches, freshRemarques] = await Promise.all([
         dbService.getTaches(),
         dbService.getRemarques(),
@@ -270,7 +270,7 @@ export const App: React.FC = () => {
     }
 
     if (isSupabaseConfigured()) {
-      await runCloudSync();
+      await runCloudSync(true);
     }
   }, [showToast, runCloudSync]);
 
@@ -670,7 +670,7 @@ export const App: React.FC = () => {
         onSimulateGpsApproach={handleSimulateGpsApproach}
         onBackupCompleted={(label) => setBackupBadgeLabel(label)}
         onSimulateVoicePhrase={handleSimulateVoicePhrase}
-        onSyncNow={runCloudSync}
+        onSyncNow={() => runCloudSync(true)}
         onTestAlarm={handleTestNativeAlarm}
       />
     </div>

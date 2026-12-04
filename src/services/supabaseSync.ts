@@ -138,7 +138,7 @@ async function request(
   }
 }
 
-async function runSync(): Promise<SyncResult> {
+async function runSync(forceFull = false): Promise<SyncResult> {
   const cfg = loadTechConfig();
   const baseUrl = normalizeUrl(cfg.supabaseUrl);
   const anonKey = cfg.supabaseAnonKey.trim();
@@ -183,12 +183,14 @@ async function runSync(): Promise<SyncResult> {
       return !known || known.hash !== hashOf(local.data);
     };
 
-    // ---------- 2. Récupération (pull) des changements distants ----------
-    // Marge de 10 min : tolère les horloges légèrement désynchronisées entre appareils
+    // ---------- 2. Récupération (pull) complète des changements distants ----------
+    // Table personnelle compacte : en mode forceFull (ou 1re synchro), on lit tout pour garantir 0 décalage PC <-> Mobile.
+    const isFirstSync = meta.lastPullAt === EPOCH;
+    const pullFull = forceFull || isFirstSync;
     const sinceIso = new Date(Math.max(0, Date.parse(meta.lastPullAt) - 600000)).toISOString();
-    const pullUrl =
-      `${endpoint}?select=id,kind,payload,deleted,device_id,updated_at` +
-      `&updated_at=gt.${encodeURIComponent(sinceIso)}&order=updated_at.asc&limit=1000`;
+    const pullUrl = pullFull
+      ? `${endpoint}?select=id,kind,payload,deleted,device_id,updated_at&order=updated_at.asc&limit=1000`
+      : `${endpoint}?select=id,kind,payload,deleted,device_id,updated_at&updated_at=gt.${encodeURIComponent(sinceIso)}&order=updated_at.asc&limit=1000`;
     const pullRes = await request(pullUrl, anonKey, { method: 'GET' });
     if (!pullRes.ok) {
       const detail = await pullRes.text().catch(() => '');
@@ -211,21 +213,47 @@ async function runSync(): Promise<SyncResult> {
 
     for (const row of remoteRows) {
       if (row.updated_at > newestRemote) newestRemote = row.updated_at;
-      if (row.device_id === deviceId) continue; // Nos propres envois
-      if (locallyChanged(row.id)) continue; // Les modifications locales non synchronisées gagnent
+
+      const known = meta.items[row.id];
+      const wasDeletedLocally = Boolean(known && known.hash && !localMap.has(row.id));
 
       if (row.deleted) {
+        // Une suppression cloud s'applique toujours (y compris sur les anciennes tâches de démo t-1..t-6)
         if (localMap.has(row.id)) {
           if (row.kind === 'tache') await dbService.deleteTaches([row.id]);
           else await dbService.deleteRemarques([row.id]);
           localMap.delete(row.id);
-          delete meta.items[row.id];
           pulled += 1;
         }
+        delete meta.items[row.id];
         continue;
       }
 
       if (!row.payload) continue;
+
+      // Si l'élément a été supprimé localement après le dernier pull, on laisse le push envoyer la suppression
+      if (wasDeletedLocally && (!known || row.updated_at <= known.updatedAt)) {
+        continue;
+      }
+
+      // Si l'élément existe déjà localement et a été modifié localement depuis la dernière synchro,
+      // on ne l'écrase que si le cloud est plus récent
+      if (localMap.has(row.id) && locallyChanged(row.id)) {
+        if (!known || row.updated_at <= known.updatedAt) {
+          continue;
+        }
+      }
+
+      // Si l'élément est déjà identique localement, rien à écrire
+      if (localMap.has(row.id) && hashOf(localMap.get(row.id)?.data) === hashOf(row.payload)) {
+        meta.items[row.id] = {
+          hash: hashOf(localMap.get(row.id)?.data),
+          updatedAt: row.updated_at,
+          kind: row.kind,
+        };
+        continue;
+      }
+
       if (row.kind === 'tache') {
         await dbService.upsertTache(row.payload as unknown as Tache);
       } else {
@@ -344,10 +372,10 @@ async function runSync(): Promise<SyncResult> {
   }
 }
 
-/** Synchronise (une seule exécution à la fois). Ne bloque jamais l'application : retourne toujours un résultat. */
-export function syncWithSupabase(): Promise<SyncResult> {
+/** Synchronise (une seule exécution à la fois). forceFull=true lit toute la table pour réaligner PC et Mobile. */
+export function syncWithSupabase(forceFull = false): Promise<SyncResult> {
   if (!syncInFlight) {
-    syncInFlight = runSync().finally(() => {
+    syncInFlight = runSync(forceFull).finally(() => {
       syncInFlight = null;
     });
   }

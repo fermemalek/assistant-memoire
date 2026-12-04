@@ -21,6 +21,23 @@ const IDB_NAME = 'assistant_memoire_idb';
 const IDB_VERSION = 2;
 const LS_PREFIX = 'assistant_memoire_v1_';
 const BACKUP_META_KEY = 'assistant_memoire_last_backup';
+const SEEDED_FLAG_KEY = 'assistant_memoire_initial_seed_done_v1';
+
+function hasAlreadySeededOnce(): boolean {
+  try {
+    return localStorage.getItem(SEEDED_FLAG_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function markSeededOnce(): void {
+  try {
+    localStorage.setItem(SEEDED_FLAG_KEY, 'true');
+  } catch {
+    // Ignore
+  }
+}
 
 type StoreName = 'taches' | 'lieux' | 'file_audio' | 'remarques';
 
@@ -167,7 +184,7 @@ class OfflineDatabaseService {
 
     const tachesCountRes = await this.sqliteDb.query('SELECT COUNT(*) as total FROM taches;');
     const tachesCount = Number(tachesCountRes.values?.[0]?.total ?? 0);
-    if (tachesCount === 0) {
+    if (tachesCount === 0 && !hasAlreadySeededOnce()) {
       for (const t of buildSeedTaches()) {
         await this.sqliteDb.run(
           `INSERT OR IGNORE INTO taches
@@ -190,6 +207,9 @@ class OfflineDatabaseService {
           ],
         );
       }
+      markSeededOnce();
+    } else if (tachesCount > 0) {
+      markSeededOnce();
     }
   }
 
@@ -228,8 +248,11 @@ class OfflineDatabaseService {
             await this.idbBulkPut('lieux', LIEUX_ALGERIE);
           }
           const existingTaches = await this.idbGetAll<Tache>('taches');
-          if (existingTaches.length === 0) {
+          if (existingTaches.length === 0 && !hasAlreadySeededOnce()) {
             await this.idbBulkPut('taches', buildSeedTaches());
+            markSeededOnce();
+          } else if (existingTaches.length > 0) {
+            markSeededOnce();
           }
           resolve();
         } catch (err) {

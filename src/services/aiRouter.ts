@@ -12,6 +12,7 @@ import {
   toIsoDate,
 } from '../utils/dates';
 import { loadTechConfig } from './configService';
+import { getKnownPlace } from './geocodingService';
 
 export interface ExtractedTaskPayload {
   titre: string;
@@ -198,6 +199,12 @@ function detectLocation(
           lieu_personnalise: currentMatch.nom,
         }
       : { lieu_wilaya: currentMatch.nom, lieu_personnalise: '' };
+  }
+
+  // Commune découverte dynamiquement par géocodage (hors dictionnaire local)
+  const knownPlace = getKnownPlace(fallbackCity);
+  if (knownPlace) {
+    return { lieu_wilaya: knownPlace.wilaya, lieu_personnalise: knownPlace.commune };
   }
 
   return { lieu_wilaya: fallbackCity || 'Alger', lieu_personnalise: '' };

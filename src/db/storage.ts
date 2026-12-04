@@ -11,17 +11,18 @@ import { addDaysIso, getEndOfMonthIso, getJourSemaineFromIso, toIsoDate } from '
 import type {
   FileAudio,
   Lieu,
+  Remarque,
   StatutTache,
   StorageEngine,
   Tache,
 } from '../types/models';
 
 const IDB_NAME = 'assistant_memoire_idb';
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 const LS_PREFIX = 'assistant_memoire_v1_';
 const BACKUP_META_KEY = 'assistant_memoire_last_backup';
 
-type StoreName = 'taches' | 'lieux' | 'file_audio';
+type StoreName = 'taches' | 'lieux' | 'file_audio' | 'remarques';
 
 function deserializeTacheRow(row: Record<string, unknown>): Tache {
   let validations: string[] = [];
@@ -213,6 +214,9 @@ class OfflineDatabaseService {
         }
         if (!db.objectStoreNames.contains('file_audio')) {
           db.createObjectStore('file_audio', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('remarques')) {
+          db.createObjectStore('remarques', { keyPath: 'id' });
         }
       };
 
@@ -620,6 +624,70 @@ class OfflineDatabaseService {
     this.lsSetAll('file_audio', remaining);
     this.markBackupDone();
     return remaining;
+  }
+
+  // -------------------- REMARQUES (notes libres) --------------------
+
+  async getRemarques(): Promise<Remarque[]> {
+    await this.init();
+    let list: Remarque[];
+    if (this.engine === 'sqlite' && this.sqliteDb) {
+      const res = await this.sqliteDb.query('SELECT * FROM remarques ORDER BY cree_le DESC;');
+      list = (res.values ?? []) as Remarque[];
+    } else if (this.engine === 'indexeddb') {
+      list = await this.idbGetAll<Remarque>('remarques');
+    } else {
+      list = this.lsGetAll<Remarque>('remarques');
+    }
+    return list.sort((a, b) => b.cree_le.localeCompare(a.cree_le));
+  }
+
+  async upsertRemarque(remarque: Remarque): Promise<void> {
+    await this.init();
+    if (this.engine === 'sqlite' && this.sqliteDb) {
+      await this.sqliteDb.run(
+        'INSERT OR REPLACE INTO remarques (id, texte, cree_le, modifie_le) VALUES (?, ?, ?, ?);',
+        [remarque.id, remarque.texte, remarque.cree_le, remarque.modifie_le],
+      );
+    } else if (this.engine === 'indexeddb') {
+      await this.idbPut<Remarque>('remarques', remarque);
+    } else {
+      const all = this.lsGetAll<Remarque>('remarques').filter((r) => r.id !== remarque.id);
+      all.push(remarque);
+      this.lsSetAll('remarques', all);
+    }
+    this.markBackupDone();
+  }
+
+  async deleteRemarques(ids: string[]): Promise<Remarque[]> {
+    await this.init();
+    const idSet = new Set(ids);
+    if (this.engine === 'sqlite' && this.sqliteDb) {
+      for (const id of ids) {
+        await this.sqliteDb.run('DELETE FROM remarques WHERE id = ?;', [id]);
+      }
+    } else if (this.engine === 'indexeddb') {
+      for (const id of ids) {
+        await this.idbDelete('remarques', id);
+      }
+    } else {
+      this.lsSetAll(
+        'remarques',
+        this.lsGetAll<Remarque>('remarques').filter((r) => !idSet.has(r.id)),
+      );
+    }
+    this.markBackupDone();
+    return this.getRemarques();
+  }
+
+  /** Insère ou met à jour une tâche (utilisé par la synchronisation cloud). */
+  async upsertTache(tache: Tache): Promise<void> {
+    const all = await this.getTaches();
+    if (all.some((t) => t.id === tache.id)) {
+      await this.updateTache(tache);
+    } else {
+      await this.addTache(tache);
+    }
   }
 
   markBackupDone(): void {

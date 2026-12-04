@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  BellRing,
+  Cloud,
   Download,
   KeyRound,
   Navigation,
@@ -23,6 +25,7 @@ import {
   runDailyEncryptedBackup,
 } from '../services/backupService';
 import { playRingtoneA, playRingtoneB } from '../services/geoRadarService';
+import { getLastSyncLabel } from '../services/supabaseSync';
 
 interface TechMenuModalProps {
   isOpen: boolean;
@@ -32,7 +35,24 @@ interface TechMenuModalProps {
   onSimulateGpsApproach: (city: string, speedKmh: number) => Promise<void>;
   onBackupCompleted: (label: string) => void;
   onSimulateVoicePhrase: (phrase: string) => Promise<void>;
+  onSyncNow: () => Promise<{ ok: boolean; message: string }>;
+  onTestAlarm: () => Promise<string>;
 }
+
+const SUPABASE_SQL = `create table if not exists public.assistant_items (
+  id text primary key,
+  kind text not null check (kind in ('tache','remarque')),
+  payload jsonb,
+  deleted boolean not null default false,
+  device_id text not null default '',
+  updated_at timestamptz not null default now()
+);
+create index if not exists assistant_items_updated_at_idx
+  on public.assistant_items (updated_at);
+alter table public.assistant_items enable row level security;
+create policy "assistant_items_anon_all"
+  on public.assistant_items for all to anon
+  using (true) with check (true);`;
 
 const SIMULATOR_CITIES = [
   'Aïn Oussara',
@@ -53,10 +73,13 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
   onSimulateGpsApproach,
   onBackupCompleted,
   onSimulateVoicePhrase,
+  onSyncNow,
+  onTestAlarm,
 }) => {
   const [config, setConfig] = useState<TechConfig>(() => loadTechConfig());
   const [savedNotice, setSavedNotice] = useState<{ text: string; isError?: boolean } | null>(null);
   const [isBusyBackup, setIsBusyBackup] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [recoveryInfo, setRecoveryInfo] = useState(() => ensureRecoveryKey());
   const [showKeyValue, setShowKeyValue] = useState(recoveryInfo.isFirstDisplay);
   const [simCity, setSimCity] = useState<string>('Aïn Oussara');
@@ -82,6 +105,30 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
       onConfigSaved('Paramètres enregistrés');
     } finally {
       onClose();
+    }
+  };
+
+  const handleSyncCloud = async () => {
+    setIsSyncing(true);
+    try {
+      saveTechConfig(config); // la synchronisation lit la configuration enregistrée
+      const res = await onSyncNow();
+      notify(res.message, !res.ok);
+    } catch (err) {
+      notify(
+        `Synchronisation impossible : ${err instanceof Error ? err.message : 'erreur inconnue'}`,
+        true,
+      );
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleTestAlarm = async () => {
+    try {
+      notify(await onTestAlarm());
+    } catch {
+      notify('Test d’alarme impossible sur cet appareil.', true);
     }
   };
 
@@ -340,11 +387,73 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
             </div>
           </section>
 
-          {/* 3. Simulateur GPS & Sonneries */}
+          {/* 3. Synchronisation Cloud (PC <-> Mobile) */}
+          <section className="space-y-3 rounded-2xl bg-white p-4 shadow-card">
+            <h3 className="flex items-center gap-1.5 font-bold text-[#0F2537]">
+              <Cloud className="h-4 w-4" />
+              3. Synchronisation Cloud (PC ↔ Mobile)
+            </h3>
+            <p className="text-xs text-[#636E72]">
+              Optionnelle. Les données restent d’abord sur l’appareil ; la synchronisation se fait
+              au démarrage, au retour dans l’application et dès qu’un réseau est disponible.
+            </p>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-[#636E72]">URL Supabase</span>
+              <input
+                type="url"
+                value={config.supabaseUrl}
+                onChange={(e) => setConfig({ ...config, supabaseUrl: e.target.value })}
+                placeholder="https://xxxxxxxx.supabase.co"
+                className="w-full rounded-xl border border-stone-300 bg-[#F7F7F5] px-3 py-2 text-xs focus:border-[#0F2537] focus:outline-none"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-[#636E72]">Clé Anon (publique)</span>
+              <input
+                type="password"
+                value={config.supabaseAnonKey}
+                onChange={(e) => setConfig({ ...config, supabaseAnonKey: e.target.value })}
+                placeholder="eyJhbGciOi... ou sb_publishable_..."
+                className="w-full rounded-xl border border-stone-300 bg-[#F7F7F5] px-3 py-2 text-xs focus:border-[#0F2537] focus:outline-none"
+              />
+            </label>
+
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={handleSyncCloud}
+              className="w-full rounded-xl bg-[#0F2537] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60"
+            >
+              {isSyncing ? 'Synchronisation…' : 'Synchroniser maintenant'}
+            </button>
+
+            {getLastSyncLabel() && (
+              <p className="text-[11px] font-medium text-[#636E72]">
+                Dernière synchronisation : {new Date(getLastSyncLabel() as string).toLocaleString('fr-FR')}
+              </p>
+            )}
+
+            <details className="rounded-xl bg-[#F7F7F5] p-2.5">
+              <summary className="cursor-pointer text-xs font-semibold text-[#0F2537]">
+                Script SQL à exécuter une fois dans Supabase (SQL Editor)
+              </summary>
+              <pre className="mt-2 overflow-x-auto whitespace-pre text-[10px] leading-snug text-[#2D3436]">
+                {SUPABASE_SQL}
+              </pre>
+              <p className="mt-1.5 text-[10px] font-medium text-amber-800">
+                Cette politique donne l’accès à toute personne connaissant l’URL et la clé Anon : gardez-les
+                secrètes.
+              </p>
+            </details>
+          </section>
+
+          {/* 4. Simulateur GPS & Sonneries */}
           <section className="space-y-3 rounded-2xl bg-white p-4 shadow-card">
             <h3 className="flex items-center gap-1.5 font-bold text-[#0F2537]">
               <Navigation className="h-4 w-4" />
-              3. Simulateur de trajet GPS (PC)
+              4. Simulateur de trajet GPS (PC)
             </h3>
             {isRestMode && (
               <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900">
@@ -400,6 +509,15 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
                 Sonnerie B (Tâche/RDV)
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={handleTestAlarm}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#EAEAE6] px-3 py-2 text-xs font-semibold text-[#2D3436]"
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              Tester l’alarme Android (dans 5 s, écran verrouillé possible)
+            </button>
           </section>
         </div>
 

@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS lieux (
   longitude REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS remarques (
+  id TEXT PRIMARY KEY NOT NULL,
+  texte TEXT NOT NULL,
+  cree_le TEXT NOT NULL,
+  modifie_le TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS file_audio (
   id TEXT PRIMARY KEY NOT NULL,
   tache_id TEXT,

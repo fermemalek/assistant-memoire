@@ -59,7 +59,22 @@ export interface FileAudio {
   cree_le: string; // ISO string
 }
 
-export type AppScreen = 'accueil' | 'semaine' | 'mois' | 'jour' | 'planning' | 'bilan';
+export type AppScreen =
+  | 'accueil'
+  | 'semaine'
+  | 'mois'
+  | 'jour'
+  | 'planning'
+  | 'bilan'
+  | 'remarques';
+
+/** Note libre (sans date ni heure obligatoire), distincte de l'agenda des tâches. */
+export interface Remarque {
+  id: string;
+  texte: string;
+  cree_le: string; // ISO string
+  modifie_le: string; // ISO string
+}
 
 export type PlanningFilterMode = 'Jour' | 'Endroit' | 'Activité';
 

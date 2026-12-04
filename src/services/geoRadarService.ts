@@ -1,6 +1,8 @@
 import { Capacitor } from '@capacitor/core';
 import { Geolocation, type Position } from '@capacitor/geolocation';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { ALARM_CHANNEL_ID, ensureAlarmChannel } from './notificationService';
+import { reverseGeocodeCity } from './geocodingService';
 import { LIEUX_ALGERIE } from '../data/wilayas';
 import type { ActiviteType, Lieu, Tache } from '../types/models';
 import { speakText } from '../utils/speech';
@@ -189,6 +191,7 @@ class GeoRadarService {
   private lastPosition: { lat: number; lon: number; ts: number } | null = null;
   private lastAlertByCity = new Map<string, number>();
   private readonly COOLDOWN_MS = 10 * 60 * 1000; // 10 min par ville
+  private lastGeocodeTs = 0;
 
   /**
    * Appelle réellement @capacitor/geolocation (getCurrentPosition haute précision)
@@ -198,6 +201,7 @@ class GeoRadarService {
     city: string;
     lat: number;
     lon: number;
+    wilaya: string;
     fromGps: boolean;
   } | null> {
     try {
@@ -234,65 +238,28 @@ class GeoRadarService {
           ? bestCommune
           : bestWilaya ?? LIEUX_ALGERIE[15];
 
+      let city = detected.nom;
+      let wilaya = detected.type === 'commune' ? (detected.wilaya_parent ?? detected.nom) : detected.nom;
+
+      // Hors du dictionnaire local (> 3 km d'un lieu connu) : géocodage inverse national (OpenStreetMap)
+      const nearestKnownDist = Math.min(bestCommuneDist, bestWilayaDist);
+      if (nearestKnownDist > 3000) {
+        const place = await reverseGeocodeCity(lat, lon);
+        if (place) {
+          city = place.commune;
+          wilaya = place.wilaya;
+        }
+      }
+
       return {
-        city: detected.nom,
+        city,
+        wilaya,
         lat,
         lon,
         fromGps: true,
       };
     } catch {
       return null;
-    }
-  }
-
-  /**
-   * Programme ou coupe (si mode Repos actif) les notifications locales quotidiennes
-   * pour toutes les routines (frequence === 'quotidien') ayant une heure définie.
-   */
-  async syncDailyRoutineNotifications(taches: Tache[], isRestMode: boolean): Promise<void> {
-    if (!Capacitor.isNativePlatform()) return;
-
-    try {
-      const pending = await LocalNotifications.getPending();
-      const routineNotifIds = pending.notifications
-        .filter((n) => n.id >= 50000 && n.id < 60000)
-        .map((n) => ({ id: n.id }));
-
-      if (routineNotifIds.length > 0) {
-        await LocalNotifications.cancel({ notifications: routineNotifIds });
-      }
-
-      if (isRestMode) return;
-
-      const routines = taches.filter((t) => t.frequence === 'quotidien' && t.heure);
-      if (routines.length === 0) return;
-
-      await LocalNotifications.requestPermissions();
-
-      const notifications = routines
-        .map((r, index) => {
-          const match = r.heure?.match(/^(\d{1,2})[h:](\d{2})$/);
-          if (!match) return null;
-          const hour = Number(match[1]);
-          const minute = Number(match[2]);
-          return {
-            id: 50000 + (index % 9000),
-            title: `Rappel quotidien (${r.heure})`,
-            body: r.titre,
-            schedule: {
-              on: { hour, minute },
-              repeats: true,
-              allowWhileIdle: true,
-            },
-          };
-        })
-        .filter((item): item is NonNullable<typeof item> => item !== null);
-
-      if (notifications.length > 0) {
-        await LocalNotifications.schedule({ notifications });
-      }
-    } catch {
-      // Ignore sur navigateur / permissions refusées
     }
   }
 
@@ -374,8 +341,16 @@ class GeoRadarService {
         nearest = lieu;
       }
     }
-    if (nearest && nearestDist <= 15000) {
+    if (nearest && nearestDist <= 6000) {
       onCityDetected(nearest.nom);
+    } else if (now - this.lastGeocodeTs > 120000) {
+      // Loin de tout lieu connu : identification de la commune réelle via Nominatim (avec cache local)
+      this.lastGeocodeTs = now;
+      const fallbackName = nearest && nearestDist <= 25000 ? nearest.nom : null;
+      void reverseGeocodeCity(lat, lon).then((place) => {
+        if (place) onCityDetected(place.commune);
+        else if (fallbackName) onCityDetected(fallbackName);
+      });
     }
 
     // Mode Repos : coupe 100 % des alertes
@@ -509,13 +484,15 @@ class GeoRadarService {
     // Notification locale Capacitor (sur Android)
     try {
       if (Capacitor.isNativePlatform()) {
+        await ensureAlarmChannel();
         await LocalNotifications.schedule({
           notifications: [
             {
               id: Math.floor(Date.now() % 100000),
               title: `Approche de ${city} (${distanceMeters} m)`,
               body: tasks.map((t) => `• ${t.titre}`).join('\n'),
-              schedule: { at: new Date(Date.now() + 250) },
+              channelId: ALARM_CHANNEL_ID,
+              schedule: { at: new Date(Date.now() + 250), allowWhileIdle: true },
             },
           ],
         });

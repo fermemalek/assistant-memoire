@@ -6,6 +6,8 @@ export interface TechConfig {
   model: string;
   backupWebhookUrl: string;
   backupEmail: string;
+  supabaseUrl: string;
+  supabaseAnonKey: string;
 }
 
 const CONFIG_STORAGE_KEY = 'assistant_memoire_tech_config_v1';
@@ -16,6 +18,8 @@ export const DEFAULT_TECH_CONFIG: TechConfig = {
   model: 'openrouter/free',
   backupWebhookUrl: '',
   backupEmail: '',
+  supabaseUrl: '',
+  supabaseAnonKey: '',
 };
 
 export function loadTechConfig(): TechConfig {
@@ -33,6 +37,8 @@ export function loadTechConfig(): TechConfig {
       backupWebhookUrl:
         typeof parsed.backupWebhookUrl === 'string' ? parsed.backupWebhookUrl : '',
       backupEmail: typeof parsed.backupEmail === 'string' ? parsed.backupEmail : '',
+      supabaseUrl: typeof parsed.supabaseUrl === 'string' ? parsed.supabaseUrl : '',
+      supabaseAnonKey: typeof parsed.supabaseAnonKey === 'string' ? parsed.supabaseAnonKey : '',
     };
   } catch {
     return { ...DEFAULT_TECH_CONFIG };

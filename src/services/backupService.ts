@@ -104,15 +104,17 @@ async function deriveAesKey(passphrase: string, salt: Uint8Array): Promise<Crypt
  */
 export async function buildEncryptedBackup(): Promise<EncryptedBackupEnvelope> {
   const { key } = ensureRecoveryKey();
-  const [taches, lieux, fileAudio] = await Promise.all([
+  const [taches, lieux, fileAudio, remarques] = await Promise.all([
     dbService.getTaches(),
     dbService.getLieux(),
     dbService.getFileAudio(),
+    dbService.getRemarques(),
   ]);
 
   const payload = JSON.stringify({
     exportedAt: new Date().toISOString(),
     taches,
+    remarques,
     lieuxCount: lieux.length,
     fileAudio: fileAudio.map(({ donnees_base64: _skip, ...meta }) => meta),
   });

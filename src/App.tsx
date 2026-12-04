@@ -6,12 +6,23 @@ import { MonthCalendarScreen } from './components/MonthCalendarScreen';
 import { DayFullScreen } from './components/DayFullScreen';
 import { BilanScreen } from './components/BilanScreen';
 import { TechMenuModal } from './components/TechMenuModal';
-import { CreateModal } from './components/CreateModal';
+import { CreateModal, type CreateMode } from './components/CreateModal';
+import { RemarquesScreen } from './components/RemarquesScreen';
 import { TaskEditModal } from './components/TaskEditModal';
 import { VoiceConfirmModal } from './components/VoiceConfirmModal';
 import { routeToAI, type ExtractedTaskPayload } from './services/aiRouter';
 import { voiceService } from './services/voiceService';
 import { geoRadarService, type GeoAlertEvent } from './services/geoRadarService';
+import {
+  requestExactAlarmAccessOnce,
+  sendTestAlarm,
+  syncAlarms,
+} from './services/notificationService';
+import {
+  isSupabaseConfigured,
+  syncWithSupabase,
+  type SyncResult,
+} from './services/supabaseSync';
 import {
   fetchLiveWeather,
   getCoordinatesForCity,
@@ -31,6 +42,7 @@ import type {
   FileAudio,
   FrequenceTache,
   Lieu,
+  Remarque,
   Tache,
 } from './types/models';
 
@@ -50,6 +62,7 @@ export const App: React.FC = () => {
   const [taches, setTaches] = useState<Tache[]>([]);
   const [lieux, setLieux] = useState<Lieu[]>([]);
   const [audioQueue, setAudioQueue] = useState<FileAudio[]>([]);
+  const [remarques, setRemarques] = useState<Remarque[]>([]);
   const [isReady, setIsReady] = useState<boolean>(false);
 
   // Modales & retours visuels
@@ -62,6 +75,7 @@ export const App: React.FC = () => {
   );
   const [isTechMenuOpen, setIsTechMenuOpen] = useState<boolean>(false);
   const [createModalDateIso, setCreateModalDateIso] = useState<string | null>(null);
+  const [createModalMode, setCreateModalMode] = useState<CreateMode>('tache');
   const [editingTask, setEditingTask] = useState<Tache | null>(null);
   const [pendingVoiceDraft, setPendingVoiceDraft] = useState<{
     draft: ExtractedTaskPayload;
@@ -129,14 +143,16 @@ export const App: React.FC = () => {
   const loadData = useCallback(async () => {
     ensureRecoveryKey();
     await dbService.init();
-    const [loadedTaches, loadedLieux, loadedAudio] = await Promise.all([
+    const [loadedTaches, loadedLieux, loadedAudio, loadedRemarques] = await Promise.all([
       dbService.getTaches(),
       dbService.getLieux(),
       dbService.getFileAudio(),
+      dbService.getRemarques(),
     ]);
     setTaches(loadedTaches);
     setLieux(loadedLieux);
     setAudioQueue(loadedAudio);
+    setRemarques(loadedRemarques);
     setIsReady(true);
     void handleRefreshGps(true);
   }, [handleRefreshGps]);
@@ -145,11 +161,34 @@ export const App: React.FC = () => {
     void loadData();
   }, [loadData]);
 
-  // Synchronisation automatique des notifications quotidiennes (coupées si mode Repos)
+  // Alarmes natives (AlarmManager, allowWhileIdle) : reprogrammation à chaque changement ; coupées en mode Repos
   useEffect(() => {
     if (!isReady) return;
-    void geoRadarService.syncDailyRoutineNotifications(taches, isRestMode);
-  }, [taches, isRestMode, isReady]);
+    const timer = setTimeout(async () => {
+      const res = await syncAlarms(taches, isRestMode);
+      if (res.supported && res.notificationsGranted && !res.exactAlarmGranted) {
+        const opened = await requestExactAlarmAccessOnce();
+        if (opened) {
+          showToast('Autorisez « Alarmes et rappels » pour des sonneries à l’heure exacte', 5000);
+        }
+      }
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [taches, isRestMode, isReady, showToast]);
+
+  // Synchronisation cloud optionnelle (Supabase) : le stockage local reste prioritaire
+  const runCloudSync = useCallback(async (): Promise<SyncResult> => {
+    const result = await syncWithSupabase();
+    if (result.pulled > 0) {
+      const [freshTaches, freshRemarques] = await Promise.all([
+        dbService.getTaches(),
+        dbService.getRemarques(),
+      ]);
+      setTaches(freshTaches);
+      setRemarques(freshRemarques);
+    }
+    return result;
+  }, []);
 
   // Validation éclair 3 secondes sans friction
   const scheduleFlashValidation = useCallback(
@@ -216,7 +255,11 @@ export const App: React.FC = () => {
     if (backupRes.ok) {
       setBackupBadgeLabel(getBackupBadgeLabel());
     }
-  }, [showToast]);
+
+    if (isSupabaseConfigured()) {
+      await runCloudSync();
+    }
+  }, [showToast, runCloudSync]);
 
   useEffect(() => {
     void voiceService.startNetworkWatcher((connected) => {
@@ -229,6 +272,26 @@ export const App: React.FC = () => {
       void voiceService.stopNetworkWatcher();
     };
   }, [handleNetworkStableSync]);
+
+  // Synchronisation automatique au retour au premier plan (foreground)
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && isSupabaseConfigured()) {
+        void runCloudSync();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [runCloudSync]);
+
+  // Synchronisation automatique après modification locale (débouncée 2s)
+  useEffect(() => {
+    if (!isReady || !isSupabaseConfigured()) return;
+    const t = setTimeout(() => {
+      void runCloudSync();
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [taches, remarques, isReady, runCloudSync]);
 
   useEffect(() => {
     void geoRadarService.startWatching(
@@ -272,6 +335,62 @@ export const App: React.FC = () => {
   const handleCancelPendingTasks = async (ids: string[]) => {
     const remaining = await dbService.deleteTaches(ids);
     setTaches(remaining);
+  };
+
+  // Actions Remarques (notes libres hors agenda)
+  const triggerBackgroundCloudPush = useCallback(() => {
+    if (isSupabaseConfigured()) {
+      void runCloudSync();
+    }
+  }, [runCloudSync]);
+
+  const handleAddRemarque = async (texte: string) => {
+    const nowIso = new Date().toISOString();
+    const item: Remarque = {
+      id: `rem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      texte,
+      cree_le: nowIso,
+      modifie_le: nowIso,
+    };
+    await dbService.upsertRemarque(item);
+    setRemarques((prev) => [item, ...prev]);
+    showToast('Remarque enregistrée');
+    triggerBackgroundCloudPush();
+  };
+
+  const handleUpdateRemarque = async (id: string, texte: string) => {
+    const existing = remarques.find((r) => r.id === id);
+    if (!existing) return;
+    const updated: Remarque = {
+      ...existing,
+      texte,
+      modifie_le: new Date().toISOString(),
+    };
+    await dbService.upsertRemarque(updated);
+    setRemarques((prev) => prev.map((r) => (r.id === id ? updated : r)));
+    showToast('Remarque mise à jour');
+    triggerBackgroundCloudPush();
+  };
+
+  const handleDeleteRemarque = async (id: string) => {
+    const remaining = await dbService.deleteRemarques([id]);
+    setRemarques(remaining);
+    showToast('Remarque supprimée');
+    triggerBackgroundCloudPush();
+  };
+
+  const handleDeleteAllRemarques = async () => {
+    const remaining = await dbService.deleteRemarques(remarques.map((r) => r.id));
+    setRemarques(remaining);
+    showToast('Toutes les remarques ont été supprimées');
+    triggerBackgroundCloudPush();
+  };
+
+  const handleTestNativeAlarm = async (): Promise<string> => {
+    const ok = await sendTestAlarm();
+    return ok
+      ? 'Alarme Android programmée dans 5 secondes (vous pouvez verrouiller l’écran).'
+      : 'Test natif disponible uniquement sur smartphone Android (permissions notifications requises).';
   };
 
   // Actions vocales & création
@@ -392,6 +511,7 @@ export const App: React.FC = () => {
           lieux={lieux}
           taches={taches}
           audioList={unresolvedAudioList}
+          remarques={remarques}
           weather={weather}
           isLocatingGps={isLocatingGps}
           isRestMode={isRestMode}
@@ -410,8 +530,16 @@ export const App: React.FC = () => {
           onDeleteAudio={handleDeleteAudio}
           onOpenWeek={() => setScreen('semaine')}
           onOpenMonth={() => setScreen('mois')}
-          onOpenCreate={() => setCreateModalDateIso(todayIso)}
+          onOpenCreate={() => {
+            setCreateModalMode('tache');
+            setCreateModalDateIso(todayIso);
+          }}
           onOpenBilan={() => setScreen('bilan')}
+          onOpenRemarques={() => setScreen('remarques')}
+          onAddRemarque={() => {
+            setCreateModalMode('remarque');
+            setCreateModalDateIso(todayIso);
+          }}
           onToggleRestMode={() => {
             setIsRestMode((prev) => {
               const next = !prev;
@@ -456,7 +584,10 @@ export const App: React.FC = () => {
           taches={taches}
           audioList={unresolvedAudioList}
           onBack={() => setScreen(dayOriginScreen)}
-          onAddForDay={(iso) => setCreateModalDateIso(iso)}
+          onAddForDay={(iso) => {
+            setCreateModalMode('tache');
+            setCreateModalDateIso(iso);
+          }}
           onToggleTaskForDate={handleToggleTaskForDate}
           onEditTask={setEditingTask}
           onPlayAudio={handlePlayAudioNote}
@@ -475,8 +606,20 @@ export const App: React.FC = () => {
         />
       )}
 
+      {screen === 'remarques' && (
+        <RemarquesScreen
+          remarques={remarques}
+          onAdd={handleAddRemarque}
+          onUpdate={handleUpdateRemarque}
+          onDelete={handleDeleteRemarque}
+          onDeleteAll={handleDeleteAllRemarques}
+          onBack={() => setScreen('accueil')}
+        />
+      )}
+
       <CreateModal
         isOpen={createModalDateIso !== null}
+        initialMode={createModalMode}
         targetDateIso={createModalDateIso ?? todayIso}
         currentCity={currentCity}
         isRecording={isRecording}
@@ -484,6 +627,7 @@ export const App: React.FC = () => {
         onStartVoice={handleStartVoice}
         onStopVoiceAndSave={handleStopVoiceAndSave}
         onCreateFromText={handleCreateFromText}
+        onCreateRemarque={handleAddRemarque}
       />
 
       <TaskEditModal
@@ -509,6 +653,8 @@ export const App: React.FC = () => {
         onSimulateGpsApproach={handleSimulateGpsApproach}
         onBackupCompleted={(label) => setBackupBadgeLabel(label)}
         onSimulateVoicePhrase={handleSimulateVoicePhrase}
+        onSyncNow={runCloudSync}
+        onTestAlarm={handleTestNativeAlarm}
       />
     </div>
   );

@@ -14,6 +14,7 @@ import {
   Edit3,
   Mic,
   Moon,
+  NotebookPen,
   Navigation,
   Play,
   Plus,
@@ -27,7 +28,7 @@ import {
   Wand2,
   WifiOff,
 } from 'lucide-react';
-import type { FileAudio, Lieu, Tache } from '../types/models';
+import type { FileAudio, Lieu, Remarque, Tache } from '../types/models';
 import type { ExtractedTaskPayload } from '../services/aiRouter';
 import type { GeoAlertEvent } from '../services/geoRadarService';
 import type { WeatherIconKind, WeatherSnapshot } from '../services/weatherService';
@@ -47,6 +48,7 @@ interface HomeScreenProps {
   lieux: Lieu[];
   taches: Tache[];
   audioList: FileAudio[];
+  remarques: Remarque[];
   weather: WeatherSnapshot | null;
   isLocatingGps: boolean;
   isRestMode: boolean;
@@ -67,6 +69,8 @@ interface HomeScreenProps {
   onOpenMonth: () => void;
   onOpenCreate: () => void;
   onOpenBilan: () => void;
+  onOpenRemarques: () => void;
+  onAddRemarque: () => void;
   onToggleRestMode: () => void;
   onCancelFlashTask: () => void;
   onDismissGeoAlert: () => void;
@@ -96,6 +100,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   lieux,
   taches,
   audioList,
+  remarques,
   weather,
   isLocatingGps,
   isRestMode,
@@ -116,6 +121,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenMonth,
   onOpenCreate,
   onOpenBilan,
+  onOpenRemarques,
+  onAddRemarque,
   onToggleRestMode,
   onCancelFlashTask,
   onDismissGeoAlert,
@@ -592,6 +599,66 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           )}
         </section>
 
+        {/* REMARQUES & NOTES (notes libres, hors agenda) */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-500">
+              <NotebookPen className="h-3.5 w-3.5 text-[#0F2537]" />
+              REMARQUES &amp; NOTES ({remarques.length})
+            </h3>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  await triggerHaptic('light');
+                  onAddRemarque();
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-[#0F2537] px-3 py-1 text-[11px] font-bold text-white active:scale-95"
+              >
+                <Plus className="h-3 w-3 stroke-[3]" />
+                Note
+              </button>
+              {remarques.length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await triggerHaptic('light');
+                    onOpenRemarques();
+                  }}
+                  className="rounded-full bg-white px-3 py-1 text-[11px] font-bold text-[#0F2537] shadow-sm active:scale-95"
+                >
+                  Voir tout
+                </button>
+              )}
+            </div>
+          </div>
+
+          {remarques.length === 0 ? (
+            <button
+              type="button"
+              onClick={onAddRemarque}
+              className="w-full rounded-2xl border border-dashed border-gray-300 bg-white/70 p-4 text-center text-xs font-medium text-gray-500"
+            >
+              Aucune remarque · touchez pour noter une information terrain
+            </button>
+          ) : (
+            <div className="space-y-2">
+              {remarques.slice(0, 3).map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={onOpenRemarques}
+                  className="block w-full rounded-2xl border border-gray-100 bg-white px-4 py-3 text-left shadow-sm active:scale-[0.99]"
+                >
+                  <p className="line-clamp-2 whitespace-pre-wrap text-sm font-medium text-gray-800">
+                    {r.texte}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* MESSAGES VOCAUX ENREGISTRÉS (file_audio) */}
         {audioList.length > 0 && (
           <section className="space-y-2.5 pb-2">
@@ -693,7 +760,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-3 gap-2.5">
           <button
             type="button"
             onClick={async () => {
@@ -703,6 +770,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             className="rounded-xl bg-[#0F2537] px-4 py-2.5 text-xs font-semibold tracking-wide text-white shadow-[0_3px_0_0_#07121b] transition hover:bg-[#16334a] active:translate-y-0.5 active:shadow-none"
           >
             Bilan
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              await triggerHaptic('light');
+              onOpenRemarques();
+            }}
+            className="inline-flex items-center justify-center gap-1 rounded-xl border border-gray-100 bg-white px-2 py-2.5 text-xs font-semibold tracking-wide text-[#0F2537] shadow-[0_3px_0_0_#e5e7eb] transition hover:bg-gray-50 active:translate-y-0.5 active:shadow-none"
+          >
+            <NotebookPen className="h-3.5 w-3.5" />
+            Notes
           </button>
 
           <button

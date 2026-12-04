@@ -17,6 +17,7 @@ alter table public.assistant_items enable row level security;
 
 -- ATTENTION : cette politique autorise toute personne possédant l'URL et la clé Anon
 -- à lire/écrire la table. Pour un usage personnel, gardez ces deux valeurs secrètes.
+drop policy if exists "assistant_items_anon_all" on public.assistant_items;
 create policy "assistant_items_anon_all"
   on public.assistant_items
   for all

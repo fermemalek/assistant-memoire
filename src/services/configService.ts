@@ -18,8 +18,8 @@ export const DEFAULT_TECH_CONFIG: TechConfig = {
   model: 'openrouter/free',
   backupWebhookUrl: '',
   backupEmail: '',
-  supabaseUrl: '',
-  supabaseAnonKey: '',
+  supabaseUrl: 'https://krmvdahejfczrziobesi.supabase.co',
+  supabaseAnonKey: 'sb_publishable_9GTs8V5G33NYHqEQUPoHzA_Nd4xHgRq',
 };
 
 export function loadTechConfig(): TechConfig {
@@ -37,8 +37,14 @@ export function loadTechConfig(): TechConfig {
       backupWebhookUrl:
         typeof parsed.backupWebhookUrl === 'string' ? parsed.backupWebhookUrl : '',
       backupEmail: typeof parsed.backupEmail === 'string' ? parsed.backupEmail : '',
-      supabaseUrl: typeof parsed.supabaseUrl === 'string' ? parsed.supabaseUrl : '',
-      supabaseAnonKey: typeof parsed.supabaseAnonKey === 'string' ? parsed.supabaseAnonKey : '',
+      supabaseUrl:
+        typeof parsed.supabaseUrl === 'string' && parsed.supabaseUrl.trim()
+          ? parsed.supabaseUrl
+          : DEFAULT_TECH_CONFIG.supabaseUrl,
+      supabaseAnonKey:
+        typeof parsed.supabaseAnonKey === 'string' && parsed.supabaseAnonKey.trim()
+          ? parsed.supabaseAnonKey
+          : DEFAULT_TECH_CONFIG.supabaseAnonKey,
     };
   } catch {
     return { ...DEFAULT_TECH_CONFIG };

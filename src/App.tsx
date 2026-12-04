@@ -14,6 +14,7 @@ import { routeToAI, type ExtractedTaskPayload } from './services/aiRouter';
 import { voiceService } from './services/voiceService';
 import { geoRadarService, type GeoAlertEvent } from './services/geoRadarService';
 import {
+  requestBatteryExemptionOnFirstBoot,
   requestExactAlarmAccessOnce,
   requestWebNotificationPermission,
   sendTestAlarm,
@@ -163,6 +164,15 @@ export const App: React.FC = () => {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  // Demande d'exemption batterie Android (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) au premier démarrage
+  useEffect(() => {
+    if (!isReady) return;
+    const t = setTimeout(() => {
+      void requestBatteryExemptionOnFirstBoot();
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [isReady]);
 
   // Alarmes natives Android + surveillance horaire PC/Web : reprogrammation à chaque changement ; coupées en mode Repos
   useEffect(() => {

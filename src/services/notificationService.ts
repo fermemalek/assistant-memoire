@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { AlarmClock } from '../plugins/alarmClock';
 import type { Tache } from '../types/models';
 import {
   addDaysIso,
@@ -18,6 +19,7 @@ const MAX_SCHEDULED = 400;
 const ROUTINE_HORIZON_DAYS = 30;
 const ONE_OFF_HORIZON_DAYS = 365;
 const EXACT_ALARM_ASKED_KEY = 'assistant_memoire_exact_alarm_asked_v1';
+const BATTERY_EXEMPTION_ASKED_KEY = 'assistant_memoire_battery_exemption_asked_v1';
 const WEB_FIRED_STORAGE_KEY = 'assistant_memoire_web_fired_alarms_v1';
 
 export interface AlarmSyncResult {
@@ -217,7 +219,33 @@ export async function requestExactAlarmAccessOnce(): Promise<boolean> {
   }
 }
 
+/**
+ * Demande une seule fois au premier démarrage l'exemption d'optimisation batterie Android
+ * (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) pour immuniser l'APK contre ColorOS.
+ */
+export async function requestBatteryExemptionOnFirstBoot(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  try {
+    if (localStorage.getItem(BATTERY_EXEMPTION_ASKED_KEY) === 'true') return false;
+    const status = await AlarmClock.isIgnoringBatteryOptimizations();
+    if (status.ignoring) {
+      localStorage.setItem(BATTERY_EXEMPTION_ASKED_KEY, 'true');
+      return false;
+    }
+    localStorage.setItem(BATTERY_EXEMPTION_ASKED_KEY, 'true');
+    const res = await AlarmClock.requestIgnoreBatteryOptimizations();
+    return res.prompted;
+  } catch {
+    return false;
+  }
+}
+
 async function cancelManagedAlarms(): Promise<void> {
+  try {
+    await AlarmClock.cancelAllAlarms();
+  } catch {
+    // Ignore si plugin non enregistré (web)
+  }
   const pending = await LocalNotifications.getPending();
   const toCancel = pending.notifications
     .filter((n) => n.id >= ALARM_ID_BASE || (n.id >= 50000 && n.id < 60000))
@@ -304,18 +332,32 @@ export async function syncAlarms(
   const selected = candidates.slice(0, MAX_SCHEDULED);
 
   if (selected.length > 0) {
+    // Priorité au plugin natif AlarmManager.setAlarmClock (icône réveil système + résistance « Tout fermer »)
     try {
-      await LocalNotifications.schedule({
-        notifications: selected.map((c) => ({
+      const res = await AlarmClock.scheduleAlarms({
+        alarms: selected.map((c) => ({
           id: c.id,
+          triggerAtMs: c.at.getTime(),
           title: c.title,
           body: c.body,
-          channelId: ALARM_CHANNEL_ID,
-          schedule: { at: c.at, allowWhileIdle: true },
         })),
       });
+      return { supported: true, ...perms, scheduled: res.scheduled };
     } catch {
-      return { supported: true, ...perms, scheduled: 0 };
+      // Repli Capacitor LocalNotifications si nécessaire
+      try {
+        await LocalNotifications.schedule({
+          notifications: selected.map((c) => ({
+            id: c.id,
+            title: c.title,
+            body: c.body,
+            channelId: ALARM_CHANNEL_ID,
+            schedule: { at: c.at, allowWhileIdle: true },
+          })),
+        });
+      } catch {
+        return { supported: true, ...perms, scheduled: 0 };
+      }
     }
   }
 
@@ -350,19 +392,33 @@ export async function sendTestAlarm(
   if (!perms.notificationsGranted) return false;
   await ensureAlarmChannel();
   try {
-    await LocalNotifications.schedule({
-      notifications: [
+    await AlarmClock.scheduleAlarms({
+      alarms: [
         {
           id: ALARM_ID_BASE - 1,
-          title: 'Test Assistant Mémoire',
-          body: 'Si vous entendez ce son, les alarmes fonctionnent.',
-          channelId: ALARM_CHANNEL_ID,
-          schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true },
+          triggerAtMs: Date.now() + 5000,
+          title: 'Test Réveil Assistant Mémoire',
+          body: 'AlarmManager.setAlarmClock actif (sonne même écran éteint).',
         },
       ],
     });
     return true;
   } catch {
-    return false;
+    try {
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: ALARM_ID_BASE - 1,
+            title: 'Test Assistant Mémoire',
+            body: 'Si vous entendez ce son, les alarmes fonctionnent.',
+            channelId: ALARM_CHANNEL_ID,
+            schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true },
+          },
+        ],
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

@@ -230,11 +230,10 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
           {savedNotice && (
             <div
               role="status"
-              className={`rounded-xl px-3.5 py-2.5 font-semibold ${
-                savedNotice.isError
+              className={`rounded-xl px-3.5 py-2.5 font-semibold ${savedNotice.isError
                   ? 'bg-red-50 text-red-700 border border-red-200'
                   : 'bg-[#DDF3E4] text-[#2E7D32]'
-              }`}
+                }`}
             >
               {savedNotice.text}
             </div>
@@ -247,22 +246,20 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleProviderChange('openrouter')}
-                className={`rounded-xl px-3 py-2 text-xs font-semibold ${
-                  config.provider === 'openrouter'
+                className={`rounded-xl px-3 py-2 text-xs font-semibold ${config.provider === 'openrouter'
                     ? 'bg-[#0F2537] text-white'
                     : 'bg-[#EAEAE6] text-[#2D3436]'
-                }`}
+                  }`}
               >
                 OpenRouter (Gratuit)
               </button>
               <button
                 type="button"
                 onClick={() => handleProviderChange('deepseek')}
-                className={`rounded-xl px-3 py-2 text-xs font-semibold ${
-                  config.provider === 'deepseek'
+                className={`rounded-xl px-3 py-2 text-xs font-semibold ${config.provider === 'deepseek'
                     ? 'bg-[#0F2537] text-white'
                     : 'bg-[#EAEAE6] text-[#2D3436]'
-                }`}
+                  }`}
               >
                 DeepSeek API
               </button>

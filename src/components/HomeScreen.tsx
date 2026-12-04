@@ -42,6 +42,8 @@ import {
   toIsoDate,
 } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
+import { APP_VERSION } from '../version';
+import type { WebAlarmPopup } from '../services/notificationService';
 
 interface HomeScreenProps {
   currentCity: string;
@@ -56,6 +58,8 @@ interface HomeScreenProps {
   toastMessage: string | null;
   flashTask: ExtractedTaskPayload | null;
   geoAlert: GeoAlertEvent | null;
+  webAlarmPopup: WebAlarmPopup | null;
+  onDismissWebAlarm: () => void;
   onRefreshGps: () => Promise<void>;
   onChangeCity: (city: string) => void;
   onSyncNow: () => Promise<void>;
@@ -108,6 +112,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   toastMessage,
   flashTask,
   geoAlert,
+  webAlarmPopup,
+  onDismissWebAlarm,
   onRefreshGps,
   onChangeCity,
   onSyncNow,
@@ -233,14 +239,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowCityPicker((prev) => !prev)}
-            className="flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-semibold tracking-wide text-[#0F2537] shadow-sm transition active:bg-gray-100"
-          >
-            <span>{currentCity}</span>
-            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-          </button>
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-white/80 px-2.5 py-1 font-mono text-[11px] font-bold text-slate-500 border border-slate-200/70">
+              v{APP_VERSION}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowCityPicker((prev) => !prev)}
+              className="flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-semibold tracking-wide text-[#0F2537] shadow-sm transition active:bg-gray-100"
+            >
+              <span>{currentCity}</span>
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+            </button>
+          </div>
         </header>
 
         {/* Toast discret */}
@@ -339,6 +350,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               className="shrink-0 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-[#0F2537]"
             >
               Annuler
+            </button>
+          </div>
+        )}
+
+        {/* Alerte horaire RDV / Tâche sur PC */}
+        {webAlarmPopup && !isRestMode && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-2xl bg-amber-600 px-4 py-3.5 text-white shadow-md"
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-amber-100">
+                🔔 {webAlarmPopup.title}
+              </p>
+              <p className="mt-0.5 text-sm font-bold">{webAlarmPopup.body}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onDismissWebAlarm}
+              className="shrink-0 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-amber-800"
+            >
+              OK
             </button>
           </div>
         )}

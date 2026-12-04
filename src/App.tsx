@@ -15,8 +15,10 @@ import { voiceService } from './services/voiceService';
 import { geoRadarService, type GeoAlertEvent } from './services/geoRadarService';
 import {
   requestExactAlarmAccessOnce,
+  requestWebNotificationPermission,
   sendTestAlarm,
   syncAlarms,
+  type WebAlarmPopup,
 } from './services/notificationService';
 import {
   isSupabaseConfigured,
@@ -70,6 +72,7 @@ export const App: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [flashTask, setFlashTask] = useState<ExtractedTaskPayload | null>(null);
   const [geoAlert, setGeoAlert] = useState<GeoAlertEvent | null>(null);
+  const [webAlarmPopup, setWebAlarmPopup] = useState<WebAlarmPopup | null>(null);
   const [backupBadgeLabel, setBackupBadgeLabel] = useState<string>(() =>
     getBackupBadgeLabel(),
   );
@@ -161,18 +164,18 @@ export const App: React.FC = () => {
     void loadData();
   }, [loadData]);
 
-  // Alarmes natives (AlarmManager, allowWhileIdle) : reprogrammation à chaque changement ; coupées en mode Repos
+  // Alarmes natives Android + surveillance horaire PC/Web : reprogrammation à chaque changement ; coupées en mode Repos
   useEffect(() => {
     if (!isReady) return;
     const timer = setTimeout(async () => {
-      const res = await syncAlarms(taches, isRestMode);
+      const res = await syncAlarms(taches, isRestMode, (popup) => setWebAlarmPopup(popup));
       if (res.supported && res.notificationsGranted && !res.exactAlarmGranted) {
         const opened = await requestExactAlarmAccessOnce();
         if (opened) {
           showToast('Autorisez « Alarmes et rappels » pour des sonneries à l’heure exacte', 5000);
         }
       }
-    }, 1200);
+    }, 800);
     return () => clearTimeout(timer);
   }, [taches, isRestMode, isReady, showToast]);
 
@@ -387,10 +390,10 @@ export const App: React.FC = () => {
   };
 
   const handleTestNativeAlarm = async (): Promise<string> => {
-    const ok = await sendTestAlarm();
+    const ok = await sendTestAlarm((popup) => setWebAlarmPopup(popup));
     return ok
-      ? 'Alarme Android programmée dans 5 secondes (vous pouvez verrouiller l’écran).'
-      : 'Test natif disponible uniquement sur smartphone Android (permissions notifications requises).';
+      ? 'Alarme programmée dans 5 secondes (sonnerie + notification).'
+      : 'Veuillez autoriser les notifications dans votre navigateur ou sur Android.';
   };
 
   // Actions vocales & création
@@ -416,6 +419,7 @@ export const App: React.FC = () => {
   };
 
   const handleConfirmVoiceDraft = async (validatedTask: Tache) => {
+    void requestWebNotificationPermission();
     await dbService.addTache(validatedTask);
     setTaches((prev) => [validatedTask, ...prev]);
 
@@ -444,6 +448,7 @@ export const App: React.FC = () => {
     activite?: ActiviteType;
     frequence?: FrequenceTache;
   }) => {
+    void requestWebNotificationPermission();
     const extracted = await routeToAI(input.text, currentCity, isOnline, input.targetDateIso);
     const merged: ExtractedTaskPayload = {
       ...extracted,
@@ -519,6 +524,8 @@ export const App: React.FC = () => {
           toastMessage={toastMessage}
           flashTask={flashTask}
           geoAlert={geoAlert}
+          webAlarmPopup={webAlarmPopup}
+          onDismissWebAlarm={() => setWebAlarmPopup(null)}
           onRefreshGps={() => handleRefreshGps(false)}
           onChangeCity={handleChangeCityManual}
           onSyncNow={handleNetworkStableSync}

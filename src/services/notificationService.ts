@@ -7,16 +7,18 @@ import {
   isTaskDoneOnDate,
   toIsoDate,
 } from '../utils/dates';
+import { playRingtoneA, playRingtoneB } from './geoRadarService';
 
 export const ALARM_CHANNEL_ID = 'assistant-memoire-alarms';
 export const DEFAULT_ALARM_TIME = '08:30';
 
 const ALARM_ID_BASE = 1_000_000;
 const ALARM_ID_SPAN = 2_000_000_000;
-const MAX_SCHEDULED = 400; // Android limite à ~500 alarmes par application
+const MAX_SCHEDULED = 400;
 const ROUTINE_HORIZON_DAYS = 30;
 const ONE_OFF_HORIZON_DAYS = 365;
 const EXACT_ALARM_ASKED_KEY = 'assistant_memoire_exact_alarm_asked_v1';
+const WEB_FIRED_STORAGE_KEY = 'assistant_memoire_web_fired_alarms_v1';
 
 export interface AlarmSyncResult {
   supported: boolean;
@@ -24,6 +26,22 @@ export interface AlarmSyncResult {
   exactAlarmGranted: boolean;
   scheduled: number;
 }
+
+export interface WebAlarmPopup {
+  id: string;
+  title: string;
+  body: string;
+}
+
+let webWatcherInterval: ReturnType<typeof setInterval> | null = null;
+let latestWebState: {
+  taches: Tache[];
+  isRestMode: boolean;
+  onPopup?: (popup: WebAlarmPopup) => void;
+} = {
+  taches: [],
+  isRestMode: false,
+};
 
 function hash32(input: string): number {
   let h = 2166136261;
@@ -54,6 +72,89 @@ function buildTriggerDate(isoDate: string, heure?: string): Date {
   return new Date(y, (m || 1) - 1, d || 1, hour, minute, 0, 0);
 }
 
+function loadFiredWebKeys(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(WEB_FIRED_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function markFiredWebKey(key: string): void {
+  try {
+    const map = loadFiredWebKeys();
+    const cutoff = Date.now() - 3 * 24 * 3600 * 1000;
+    for (const [k, ts] of Object.entries(map)) {
+      if (ts < cutoff) delete map[k];
+    }
+    map[key] = Date.now();
+    localStorage.setItem(WEB_FIRED_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore quota
+  }
+}
+
+/** Demande la permission Notification navigateur sur PC. */
+export async function requestWebNotificationPermission(): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission === 'granted') return true;
+  if (Notification.permission === 'denied') return false;
+  try {
+    const res = await Notification.requestPermission();
+    return res === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+function checkDueWebAlarms(): void {
+  const { taches, isRestMode, onPopup } = latestWebState;
+  if (isRestMode || taches.length === 0) return;
+
+  const now = Date.now();
+  const todayIso = toIsoDate(new Date());
+  const fired = loadFiredWebKeys();
+
+  for (const task of taches) {
+    if (!isTaskActiveOnDate(task, todayIso) || isTaskDoneOnDate(task, todayIso)) continue;
+    const triggerAt = buildTriggerDate(todayIso, task.heure).getTime();
+    const key = `${task.id}|${todayIso}|${task.heure || DEFAULT_ALARM_TIME}`;
+    if (fired[key]) continue;
+
+    // Déclenche si l'heure prévue vient d'être atteinte (fenêtre de 10 min de rattrapage)
+    if (now >= triggerAt && now - triggerAt <= 10 * 60 * 1000) {
+      markFiredWebKey(key);
+
+      if (task.activite === 'Achat') {
+        playRingtoneA();
+      } else {
+        playRingtoneB();
+      }
+
+      const title =
+        task.frequence === 'quotidien'
+          ? `Rappel quotidien · ${task.heure || DEFAULT_ALARM_TIME}`
+          : `${task.activite} · ${task.heure || DEFAULT_ALARM_TIME}`;
+      const body = [task.titre, task.lieu_personnalise || task.lieu_wilaya]
+        .filter(Boolean)
+        .join(' — ');
+
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          new Notification(title, { body, tag: key });
+        } catch {
+          // Ignore browser restrictions
+        }
+      }
+
+      if (onPopup) {
+        onPopup({ id: key, title, body });
+      }
+    }
+  }
+}
+
 /** Crée (une fois) le canal Android à importance maximale : son + vibration + réveil de l'écran. */
 export async function ensureAlarmChannel(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
@@ -68,17 +169,18 @@ export async function ensureAlarmChannel(): Promise<void> {
       lights: true,
     });
   } catch {
-    // Canal déjà créé ou API indisponible
+    // Canal déjà créé
   }
 }
 
-/** Demande POST_NOTIFICATIONS et vérifie l'autorisation d'alarmes exactes (Android 12+). */
+/** Demande POST_NOTIFICATIONS sur Android ou Notification API sur PC. */
 export async function requestNotificationPermissions(): Promise<{
   notificationsGranted: boolean;
   exactAlarmGranted: boolean;
 }> {
   if (!Capacitor.isNativePlatform()) {
-    return { notificationsGranted: false, exactAlarmGranted: false };
+    const granted = await requestWebNotificationPermission();
+    return { notificationsGranted: granted, exactAlarmGranted: true };
   }
 
   let notificationsGranted = false;
@@ -97,13 +199,12 @@ export async function requestNotificationPermissions(): Promise<{
     const exact = await LocalNotifications.checkExactNotificationSetting();
     exactAlarmGranted = exact.exact_alarm === 'granted';
   } catch {
-    exactAlarmGranted = true; // Android < 12 : pas d'autorisation spéciale requise
+    exactAlarmGranted = true;
   }
 
   return { notificationsGranted, exactAlarmGranted };
 }
 
-/** Ouvre l'écran Android « Alarmes et rappels » (une seule fois par installation). */
 export async function requestExactAlarmAccessOnce(): Promise<boolean> {
   if (!Capacitor.isNativePlatform()) return false;
   try {
@@ -127,14 +228,31 @@ async function cancelManagedAlarms(): Promise<void> {
 }
 
 /**
- * Reprogramme toutes les alarmes natives (AlarmManager via Capacitor, allowWhileIdle) :
- * - tâches ponctuelles à venir (08:30 par défaut si aucune heure),
- * - routines quotidiennes sur les 30 prochains jours (bornées par date_fin).
- * Le mode Repos coupe 100 % des alarmes.
+ * Programme les alarmes :
+ * - Sur Android : AlarmManager natif Capacitor (allowWhileIdle, hors-app).
+ * - Sur PC / Web : surveillance locale toutes les 15 s + Notification Windows/Navigateur + sonnerie Web Audio.
  */
-export async function syncAlarms(taches: Tache[], isRestMode: boolean): Promise<AlarmSyncResult> {
+export async function syncAlarms(
+  taches: Tache[],
+  isRestMode: boolean,
+  onWebPopup?: (popup: WebAlarmPopup) => void,
+): Promise<AlarmSyncResult> {
   if (!Capacitor.isNativePlatform()) {
-    return { supported: false, notificationsGranted: false, exactAlarmGranted: false, scheduled: 0 };
+    latestWebState = { taches, isRestMode, onPopup: onWebPopup };
+    if (!webWatcherInterval) {
+      webWatcherInterval = setInterval(checkDueWebAlarms, 15000);
+    }
+    checkDueWebAlarms();
+    const granted =
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted';
+    return {
+      supported: true,
+      notificationsGranted: granted,
+      exactAlarmGranted: true,
+      scheduled: isRestMode ? 0 : taches.filter((t) => t.statut !== 'fait').length,
+    };
   }
 
   const perms = await requestNotificationPermissions();
@@ -143,7 +261,7 @@ export async function syncAlarms(taches: Tache[], isRestMode: boolean): Promise<
   try {
     await cancelManagedAlarms();
   } catch {
-    // Ignore : on tente tout de même de reprogrammer
+    // Ignore
   }
 
   if (isRestMode || !perms.notificationsGranted) {
@@ -204,9 +322,30 @@ export async function syncAlarms(taches: Tache[], isRestMode: boolean): Promise<
   return { supported: true, ...perms, scheduled: selected.length };
 }
 
-/** Notification immédiate de test (Menu Technique) pour valider son/vibration/canal. */
-export async function sendTestAlarm(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return false;
+/** Test d'alarme à 5 secondes fonctionnant à la fois sur Android ET sur PC. */
+export async function sendTestAlarm(
+  onWebPopup?: (popup: WebAlarmPopup) => void,
+): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) {
+    const granted = await requestWebNotificationPermission();
+    setTimeout(() => {
+      playRingtoneB();
+      const title = 'Test Assistant Mémoire (PC)';
+      const body = 'Sonnerie et notification PC actives !';
+      if (granted && typeof window !== 'undefined' && 'Notification' in window) {
+        try {
+          new Notification(title, { body });
+        } catch {
+          // Ignore
+        }
+      }
+      if (onWebPopup) {
+        onWebPopup({ id: `test-${Date.now()}`, title, body });
+      }
+    }, 5000);
+    return true;
+  }
+
   const perms = await requestNotificationPermissions();
   if (!perms.notificationsGranted) return false;
   await ensureAlarmChannel();

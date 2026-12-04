@@ -35,6 +35,12 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Read app version
+        id: pkg
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies
         run: npm install
 
@@ -55,32 +61,34 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Prepare assistant-memoire.apk for release
+      - name: Prepare versioned APK files for release
         run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk "assistant-memoire-v${{ steps.pkg.outputs.version }}.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk assistant-memoire.apk
-          ls -lh assistant-memoire.apk
+          ls -lh assistant-memoire*.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: assistant-memoire-debug-apk
-          path: assistant-memoire.apk
+          name: assistant-memoire-v${{ steps.pkg.outputs.version }}-apk
+          path: assistant-memoire-v${{ steps.pkg.outputs.version }}.apk
           retention-days: 30
           if-no-files-found: error
 
-      - name: Publish assistant-memoire.apk to GitHub Releases (latest)
+      - name: Publish versioned APK to GitHub Releases (latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Assistant Mémoire — Dernière version Android (APK)
+          name: Assistant Mémoire v${{ steps.pkg.outputs.version }} — Android (APK)
           body: |
-            Téléchargement direct de la dernière version Android d'**Assistant Mémoire** (build automatique sur `${{ github.sha }}`).
+            **Version : `v${{ steps.pkg.outputs.version }}`** (commit `${{ github.sha }}`).
 
-            **Installation :**
-            1. Téléchargez **`assistant-memoire.apk`** directement sur votre téléphone Android (pas besoin de décompresser).
-            2. Ouvrez le fichier et autorisez l'installation depuis des sources inconnues si demandé.
-            3. Appuyez 3 secondes sur la barre d'état du haut pour ouvrir le **Menu Technique Caché**.
-          files: assistant-memoire.apk
+            **Téléchargement direct sur téléphone Android :**
+            - Fichier numéroté : **`assistant-memoire-v${{ steps.pkg.outputs.version }}.apk`**
+            - Lien permanent : **`assistant-memoire.apk`**
+          files: |
+            assistant-memoire-v${{ steps.pkg.outputs.version }}.apk
+            assistant-memoire.apk
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

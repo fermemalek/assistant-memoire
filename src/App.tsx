@@ -30,7 +30,11 @@ import {
   fetchLiveWeather,
   getCoordinatesForCity,
   loadCachedWeather,
+  loadLastKnownGpsPosition,
+  saveLastKnownGpsPosition,
+  type LastKnownGpsPosition,
   type WeatherSnapshot,
+  type WeatherStatus,
 } from './services/weatherService';
 import {
   ensureRecoveryKey,
@@ -54,9 +58,25 @@ export const App: React.FC = () => {
   const [dayOriginScreen, setDayOriginScreen] = useState<'semaine' | 'mois' | 'accueil'>('mois');
   const [selectedDateIso, setSelectedDateIso] = useState<string>(() => toIsoDate(new Date()));
 
-  const [currentCity, setCurrentCity] = useState<string>('Alger');
-  const [weather, setWeather] = useState<WeatherSnapshot | null>(() => loadCachedWeather());
+  const initialLastGpsRef = useRef<LastKnownGpsPosition | null>(loadLastKnownGpsPosition());
+  const initialCity = initialLastGpsRef.current?.city ?? 'Alger';
+  const initialCoords = getCoordinatesForCity(initialCity, initialLastGpsRef.current);
+  const initialCachedWeather = initialCoords
+    ? loadCachedWeather({
+        city: initialCity,
+        latitude: initialCoords.lat,
+        longitude: initialCoords.lon,
+      })
+    : null;
+
+  const [currentCity, setCurrentCity] = useState<string>(initialCity);
+  const [weather, setWeather] = useState<WeatherSnapshot | null>(initialCachedWeather);
+  const [weatherStatus, setWeatherStatus] = useState<WeatherStatus>(
+    initialCachedWeather ? 'cached' : 'loading',
+  );
   const [isLocatingGps, setIsLocatingGps] = useState<boolean>(false);
+  const weatherReqSeqRef = useRef<number>(0);
+  const lastGpsPositionRef = useRef<LastKnownGpsPosition | null>(initialLastGpsRef.current);
 
   const [isRestMode, setIsRestMode] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -104,10 +124,52 @@ export const App: React.FC = () => {
     }, durationMs);
   }, []);
 
-  const refreshWeatherForCoords = useCallback(async (city: string, lat: number, lon: number) => {
-    const snap = await fetchLiveWeather(city, lat, lon);
-    if (snap) setWeather(snap);
-  }, []);
+  const refreshWeatherForCoords = useCallback(
+    async (city: string, lat: number | null, lon: number | null, force = false) => {
+      const reqId = ++weatherReqSeqRef.current;
+
+      if (lat === null || lon === null) {
+        if (weatherReqSeqRef.current === reqId) {
+          setWeather(null);
+          setWeatherStatus('unavailable');
+        }
+        return;
+      }
+
+      const matchingCache = loadCachedWeather({ city, latitude: lat, longitude: lon });
+      if (matchingCache) {
+        setWeather(matchingCache);
+        setWeatherStatus('cached');
+      } else {
+        // Supprime immédiatement toute ancienne météo d'une autre localisation
+        setWeather(null);
+        setWeatherStatus('loading');
+      }
+
+      const snap = await fetchLiveWeather(city, lat, lon, { force });
+      // Anti-race-condition : ignore toute réponse obsolète
+      if (weatherReqSeqRef.current !== reqId) return;
+
+      if (snap) {
+        setWeather(snap);
+        setWeatherStatus(snap.fromCache ? 'cached' : 'live');
+      } else {
+        setWeather(null);
+        setWeatherStatus('unavailable');
+      }
+    },
+    [],
+  );
+
+  /** Rafraîchit la météo sans réactiver le GPS (réutilise la dernière position pertinente disponible). */
+  const refreshWeatherWithoutGps = useCallback(
+    async (force = false) => {
+      const city = latestContextRef.current.currentCity;
+      const coords = getCoordinatesForCity(city, lastGpsPositionRef.current);
+      await refreshWeatherForCoords(city, coords ? coords.lat : null, coords ? coords.lon : null, force);
+    },
+    [refreshWeatherForCoords],
+  );
 
   const handleRefreshGps = useCallback(
     async (silent = false) => {
@@ -115,17 +177,27 @@ export const App: React.FC = () => {
       try {
         const located = await geoRadarService.locateCurrentCity();
         if (located) {
+          const gpsRecord: LastKnownGpsPosition = {
+            city: located.city,
+            latitude: located.lat,
+            longitude: located.lon,
+            recordedAt: new Date().toISOString(),
+          };
+          lastGpsPositionRef.current = gpsRecord;
+          saveLastKnownGpsPosition(gpsRecord);
           setCurrentCity(located.city);
-          await refreshWeatherForCoords(located.city, located.lat, located.lon);
+          await refreshWeatherForCoords(located.city, located.lat, located.lon, !silent);
           if (!silent) showToast('Position GPS actualisée');
         } else {
-          const fallbackCoords = getCoordinatesForCity(latestContextRef.current.currentCity);
+          const city = latestContextRef.current.currentCity;
+          const fallbackCoords = getCoordinatesForCity(city, lastGpsPositionRef.current);
           await refreshWeatherForCoords(
-            latestContextRef.current.currentCity,
-            fallbackCoords.lat,
-            fallbackCoords.lon,
+            city,
+            fallbackCoords ? fallbackCoords.lat : null,
+            fallbackCoords ? fallbackCoords.lon : null,
+            !silent,
           );
-          if (!silent) showToast('GPS indisponible — ville conservée');
+          if (!silent) showToast('GPS indisponible — dernière position conservée');
         }
       } finally {
         setIsLocatingGps(false);
@@ -137,8 +209,8 @@ export const App: React.FC = () => {
   const handleChangeCityManual = useCallback(
     (city: string) => {
       setCurrentCity(city);
-      const coords = getCoordinatesForCity(city);
-      void refreshWeatherForCoords(city, coords.lat, coords.lon);
+      const coords = getCoordinatesForCity(city, lastGpsPositionRef.current);
+      void refreshWeatherForCoords(city, coords ? coords.lat : null, coords ? coords.lon : null, true);
     },
     [refreshWeatherForCoords],
   );
@@ -528,6 +600,7 @@ export const App: React.FC = () => {
           audioList={unresolvedAudioList}
           remarques={remarques}
           weather={weather}
+          weatherStatus={weatherStatus}
           isLocatingGps={isLocatingGps}
           isRestMode={isRestMode}
           isOnline={isOnline}
@@ -537,6 +610,7 @@ export const App: React.FC = () => {
           webAlarmPopup={webAlarmPopup}
           onDismissWebAlarm={() => setWebAlarmPopup(null)}
           onRefreshGps={() => handleRefreshGps(false)}
+          onRefreshWeather={() => refreshWeatherWithoutGps(true)}
           onChangeCity={handleChangeCityManual}
           onSyncNow={handleNetworkStableSync}
           onOpenTechMenu={() => setIsTechMenuOpen(true)}

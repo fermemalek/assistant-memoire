@@ -31,7 +31,13 @@ import {
 import type { FileAudio, Lieu, Remarque, Tache } from '../types/models';
 import type { ExtractedTaskPayload } from '../services/aiRouter';
 import type { GeoAlertEvent } from '../services/geoRadarService';
-import type { WeatherIconKind, WeatherSnapshot } from '../services/weatherService';
+import {
+  formatCompactWeatherTime,
+  isWeatherStale,
+  type WeatherIconKind,
+  type WeatherSnapshot,
+  type WeatherStatus,
+} from '../services/weatherService';
 import {
   formatFrenchFullDate,
   formatHourFromIsoTimestamp,
@@ -52,6 +58,7 @@ interface HomeScreenProps {
   audioList: FileAudio[];
   remarques: Remarque[];
   weather: WeatherSnapshot | null;
+  weatherStatus: WeatherStatus;
   isLocatingGps: boolean;
   isRestMode: boolean;
   isOnline: boolean;
@@ -61,6 +68,7 @@ interface HomeScreenProps {
   webAlarmPopup: WebAlarmPopup | null;
   onDismissWebAlarm: () => void;
   onRefreshGps: () => Promise<void>;
+  onRefreshWeather: () => Promise<void>;
   onChangeCity: (city: string) => void;
   onSyncNow: () => Promise<void>;
   onOpenTechMenu: () => void;
@@ -106,6 +114,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   audioList,
   remarques,
   weather,
+  weatherStatus,
   isLocatingGps,
   isRestMode,
   isOnline,
@@ -115,6 +124,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   webAlarmPopup,
   onDismissWebAlarm,
   onRefreshGps,
+  onRefreshWeather,
   onChangeCity,
   onSyncNow,
   onOpenTechMenu,
@@ -175,7 +185,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     setIsSyncing(true);
     try {
       await onSyncNow();
-      await onRefreshGps();
+      // Rafraîchit la météo sur la dernière position connue sans réactiver le GPS
+      await onRefreshWeather();
     } finally {
       setTimeout(() => setIsSyncing(false), 600);
     }
@@ -287,11 +298,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       onChangeCity(lieu.nom);
                       setShowCityPicker(false);
                     }}
-                    className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-semibold ${
-                      active
+                    className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-semibold ${active
                         ? 'bg-[#0F2537] text-white'
                         : 'bg-[#F7F7F5] text-[#2D3436] hover:bg-gray-200/70'
-                    }`}
+                      }`}
                   >
                     <span className="truncate">
                       {lieu.code_wilaya} · {lieu.nom}
@@ -405,84 +415,134 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         )}
 
-        {/* CARTE MÉTÉO & VENT (Style Doula-Agro haute lisibilité + Open-Meteo en direct) */}
+        {/* CARTE MÉTÉO & VENT (États distincts : chargement, direct, cache, indisponible · 360px) */}
         <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm">
           {weather ? (
-            <>
-              <div className="flex items-start justify-between gap-2 px-4 pb-3.5 pt-4">
-                {/* Colonne gauche : Icône + Grande température + État + Ressenti */}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2.5">
-                    <WeatherGlyph icon={weather.icon} />
-                    <span className="text-4xl font-black leading-none tracking-tight text-[#071829]">
-                      {weather.temperatureC}°C
-                    </span>
-                  </div>
-                  <h3 className="mt-2 text-sm font-bold text-[#0F4C5C]">{weather.label}</h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Ressenti :{' '}
-                    <span className="font-bold text-[#071829]">{weather.feelsLikeC}°C</span>
-                    {' · ' + (weather.fromCache ? 'Cache du ' : 'Actualisé le ') + new Date(weather.updatedAt).toLocaleString('fr-FR')}
-                  </p>
-                </div>
+            (() => {
+              const stale = isWeatherStale(weather);
+              const isCached = weatherStatus === 'cached' || Boolean(weather.fromCache);
+              const showHighWindAlert = weather.isHighWind && !isCached && !stale;
+              const advisoryText = stale
+                ? 'Données anciennes (> 2 h) — vérifier sur place'
+                : isCached
+                  ? 'Données en cache — vérifier sur place'
+                  : weather.sprayWarning;
 
-                {/* Colonne droite : Boîte Min / Max + Pilule Lever / Coucher du soleil */}
-                <div className="flex shrink-0 flex-col items-end gap-2">
-                  <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-2xl border border-slate-200/80 bg-[#F7F9FB] px-1 py-1.5 text-center">
-                    <div className="px-2.5">
-                      <div className="text-[11px] font-semibold text-blue-600">↓ Min</div>
-                      <div className="text-sm font-extrabold text-[#071829]">
-                        {weather.minTempC}°
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-2 px-3.5 pb-3 pt-3.5">
+                    {/* Colonne gauche : Commune + Icône + Température + État + Horodatages compacts */}
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-extrabold text-[#0F2537]">
+                          {weather.city}
+                        </span>
+                        {isCached && (
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            Cache
+                          </span>
+                        )}
+                        {stale && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            &gt; 2 h
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <WeatherGlyph icon={weather.icon} />
+                        <span className="text-3xl font-black leading-none tracking-tight text-[#071829] sm:text-4xl">
+                          {weather.temperatureC}°C
+                        </span>
+                      </div>
+                      <h3 className="mt-1.5 text-sm font-bold text-[#0F4C5C]">{weather.label}</h3>
+                      <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                        Ressenti{' '}
+                        <span className="font-bold text-[#071829]">{weather.feelsLikeC}°C</span>
+                      </p>
+                      <p className="mt-0.5 text-[10px] leading-tight text-slate-500">
+                        Relevé {formatCompactWeatherTime(weather.observationTime)} ·{' '}
+                        {isCached ? 'Cache' : 'Reçu'}{' '}
+                        {formatCompactWeatherTime(weather.fetchedAt || weather.updatedAt)}
+                      </p>
+                    </div>
+
+                    {/* Colonne droite : Boîte Min / Max + Pilule Lever / Coucher du soleil */}
+                    <div className="flex shrink-0 flex-col items-end gap-1.5">
+                      <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-2xl border border-slate-200/80 bg-[#F7F9FB] px-0.5 py-1.5 text-center">
+                        <div className="px-2">
+                          <div className="text-[10px] font-semibold text-blue-600">↓ Min</div>
+                          <div className="text-xs font-extrabold text-[#071829] sm:text-sm">
+                            {weather.minTempC}°
+                          </div>
+                        </div>
+                        <div className="px-2">
+                          <div className="text-[10px] font-semibold text-rose-600">↑ Max</div>
+                          <div className="text-xs font-extrabold text-rose-600 sm:text-sm">
+                            {weather.maxTempC}°
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="inline-flex items-center gap-1 rounded-full border border-amber-200/90 bg-amber-50/90 px-2 py-1 text-[10px] font-bold text-[#3B2613]">
+                        <Sunrise className="h-3 w-3 text-amber-600" />
+                        <span>{weather.sunrise}</span>
+                        <span className="text-amber-300">|</span>
+                        <Sunset className="h-3 w-3 text-orange-600" />
+                        <span>{weather.sunset}</span>
                       </div>
                     </div>
-                    <div className="px-2.5">
-                      <div className="text-[11px] font-semibold text-rose-600">↑ Max</div>
-                      <div className="text-sm font-extrabold text-rose-600">
-                        {weather.maxTempC}°
-                      </div>
-                    </div>
                   </div>
 
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-200/90 bg-amber-50/90 px-2.5 py-1 text-[11px] font-bold text-[#3B2613]">
-                    <Sunrise className="h-3.5 w-3.5 text-amber-600" />
-                    <span>{weather.sunrise}</span>
-                    <span className="text-amber-300">|</span>
-                    <Sunset className="h-3.5 w-3.5 text-orange-600" />
-                    <span>{weather.sunset}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bandeau bas plein largeur : Alerte pulvérisation / vent + pilule vitesse & direction */}
-              <div
-                className={`flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-bold text-white ${
-                  weather.isHighWind && !weather.fromCache ? 'bg-[#F24C00]' : 'bg-[#475569]'
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-white" />
-                  <span className="whitespace-normal">{weather.fromCache ? "Données en cache — vérifier sur place" : weather.sprayWarning}</span>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5 rounded-full bg-black/25 px-2.5 py-0.5 text-[11px] font-extrabold">
-                  <span
-                    className="inline-flex items-center justify-center transition-transform duration-500"
-                    style={{ transform: `rotate(${weather.windDirectionDeg}deg)` }}
+                  {/* Bandeau bas plein largeur : jamais d'autorisation de pulvérisation */}
+                  <div
+                    className={`flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-bold text-white ${showHighWindAlert ? 'bg-[#F24C00]' : 'bg-[#475569]'
+                      }`}
                   >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M12 2L17 20L12 16L7 20L12 2Z" />
-                    </svg>
-                  </span>
-                  <span>
-                    {weather.windSpeedKmh} km/h {weather.windCardinal}
-                  </span>
-                </div>
-              </div>
-            </>
-          ) : (
+                    <div className="flex min-w-0 items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-white" />
+                      <span className="whitespace-normal leading-tight">{advisoryText}</span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5 rounded-full bg-black/25 px-2.5 py-0.5 text-[11px] font-extrabold">
+                      <span
+                        className="inline-flex items-center justify-center transition-transform duration-500"
+                        style={{ transform: `rotate(${weather.windDirectionDeg}deg)` }}
+                      >
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M12 2L17 20L12 16L7 20L12 2Z" />
+                        </svg>
+                      </span>
+                      <span>
+                        {weather.windSpeedKmh} km/h {weather.windCardinal}
+                      </span>
+                    </div>
+                  </div>
+                </>
+              );
+            })()
+          ) : weatherStatus === 'loading' ? (
             <div className="flex items-center justify-between px-4 py-4 text-xs font-medium text-slate-500">
-              <span>Chargement de la météo en direct…</span>
-              <span>{currentCity}</span>
+              <span>Chargement de la météo pour {currentCity}…</span>
+              <RefreshCw className="h-4 w-4 animate-spin text-slate-400" />
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 px-4 py-4">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#0F2537]">
+                  Météo indisponible — {currentCity}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Hors-ligne sans cache compatible ou coordonnées inconnues.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void onRefreshWeather()}
+                className="shrink-0 rounded-full bg-[#0F2537] px-3 py-1.5 text-[11px] font-bold text-white active:scale-95"
+              >
+                Réessayer
+              </button>
             </div>
           )}
         </section>
@@ -562,11 +622,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 return (
                   <div
                     key={task.id}
-                    className={`flex items-center justify-between rounded-2xl border p-4 shadow-sm transition ${
-                      completed
+                    className={`flex items-center justify-between rounded-2xl border p-4 shadow-sm transition ${completed
                         ? 'border-emerald-200 bg-emerald-50/30'
                         : 'border-gray-100 bg-white'
-                    }`}
+                      }`}
                   >
                     <div
                       className="flex flex-1 cursor-pointer items-center gap-3.5 min-w-0"
@@ -578,20 +637,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <button
                         type="button"
                         aria-label={completed ? 'Décocher la tâche' : 'Cocher la tâche'}
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition ${
-                          completed
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition ${completed
                             ? 'bg-emerald-600 text-white'
                             : 'border-2 border-gray-300 bg-white'
-                        }`}
+                          }`}
                       >
                         {completed && <CheckCircle2 className="h-4 w-4" />}
                       </button>
 
                       <div className="min-w-0">
                         <h4
-                          className={`text-sm font-semibold leading-snug ${
-                            completed ? 'text-gray-400 line-through' : 'text-gray-800'
-                          }`}
+                          className={`text-sm font-semibold leading-snug ${completed ? 'text-gray-400 line-through' : 'text-gray-800'
+                            }`}
                         >
                           {task.titre}
                         </h4>
@@ -823,11 +880,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               await triggerHaptic('medium');
               onToggleRestMode();
             }}
-            className={`rounded-xl px-4 py-2.5 text-xs font-semibold tracking-wide text-white transition active:translate-y-0.5 active:shadow-none ${
-              isRestMode
+            className={`rounded-xl px-4 py-2.5 text-xs font-semibold tracking-wide text-white transition active:translate-y-0.5 active:shadow-none ${isRestMode
                 ? 'bg-emerald-700 shadow-[0_3px_0_0_#14532d]'
                 : 'bg-gray-600 shadow-[0_3px_0_0_#374151] hover:bg-gray-700'
-            }`}
+              }`}
           >
             {isRestMode ? 'Repos actif' : 'Repos'}
           </button>

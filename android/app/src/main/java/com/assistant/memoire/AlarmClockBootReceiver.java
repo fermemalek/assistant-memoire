@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -46,13 +47,14 @@ public class AlarmClockBootReceiver extends BroadcastReceiver {
                 String title = obj.optString("title", "Rappel Assistant Mémoire");
                 String body = obj.optString("body", "");
                 if (id > 0 && triggerAtMs > now + 2000L) {
-                    AlarmClockPlugin.scheduleSingleAlarmClock(context, id, triggerAtMs, title, body);
+                    boolean restored = AlarmClockPlugin.scheduleSingleAlarmClock(context, id, triggerAtMs, title, body);
+                    Log.i("AssistantAlarmBoot", "Alarm " + id + " restored=" + restored);
                     validFuture.put(obj);
                 }
             }
             prefs.edit().putString(AlarmClockReceiver.PREFS_KEY_ALARMS, validFuture.toString()).apply();
-        } catch (Exception ignored) {
-            // Aucun blocage au démarrage
+        } catch (Exception error) {
+            Log.e("AssistantAlarmBoot", "Alarm restoration failed", error);
         }
     }
 }

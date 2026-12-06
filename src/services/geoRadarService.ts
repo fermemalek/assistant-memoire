@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Geolocation, type Position } from '@capacitor/geolocation';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { NativeGnss } from '../plugins/nativeGnss';
 import { ALARM_CHANNEL_ID, ensureAlarmChannel } from './notificationService';
 import { reverseGeocodeCity } from './geocodingService';
 import { LIEUX_ALGERIE } from '../data/wilayas';
@@ -371,17 +372,45 @@ class GeoRadarService {
         }
 
         let pos: Position | null = null;
-        try {
-          pos = await Geolocation.getCurrentPosition({
-            enableHighAccuracy: true,
-            timeout: GNSS_POSITION_TIMEOUT_MS,
-            maximumAge: force ? 0 : 30000,
-          });
-        } catch {
-          // Sur Android sans GSM/Wi-Fi, FusedLocationProviderClient.getCurrentLocation() peut renvoyer null :
-          // tentative bornée via watchPosition (PRIORITY_HIGH_ACCURACY) puis arrêt immédiat.
-          if (Capacitor.isNativePlatform()) {
-            pos = await this.acquirePositionViaWatch(GNSS_WATCH_FALLBACK_TIMEOUT_MS);
+
+        // 1. Sur Android natif : priorité au plugin GNSS autonome (LocationManager.GPS_PROVIDER, sans GSM/Wi-Fi/GMS)
+        if (Capacitor.isNativePlatform()) {
+          try {
+            const gnssFix = await NativeGnss.acquireGnssFix({
+              timeoutMs: 25000,
+              targetAccuracyMeters: 35,
+            });
+            if (Number.isFinite(gnssFix.latitude) && Number.isFinite(gnssFix.longitude)) {
+              pos = {
+                timestamp: gnssFix.timestamp || Date.now(),
+                coords: {
+                  latitude: gnssFix.latitude,
+                  longitude: gnssFix.longitude,
+                  accuracy: gnssFix.accuracy >= 0 ? gnssFix.accuracy : 0,
+                  altitude: null,
+                  altitudeAccuracy: null,
+                  heading: null,
+                  speed: null,
+                },
+              };
+            }
+          } catch {
+            // Repli complémentaire ci-dessous (ex. intérieur sans vue ciel -> FusedLocation / réseau si disponible)
+          }
+        }
+
+        // 2. Solution complémentaire : @capacitor/geolocation (Web/PC ou intérieur avec Wi-Fi/GSM)
+        if (!pos) {
+          try {
+            pos = await Geolocation.getCurrentPosition({
+              enableHighAccuracy: true,
+              timeout: GNSS_POSITION_TIMEOUT_MS,
+              maximumAge: force ? 0 : 30000,
+            });
+          } catch {
+            if (Capacitor.isNativePlatform()) {
+              pos = await this.acquirePositionViaWatch(GNSS_WATCH_FALLBACK_TIMEOUT_MS);
+            }
           }
         }
 

@@ -154,6 +154,24 @@ await runTest('7. Déclaration GNSS et distinction des 4 sources de localisation
   assert.equal(homeSrc.includes('formatLocationAge'), true);
 });
 
+await runTest('8. Plugin GNSS natif LocationManager.GPS_PROVIDER autonome, borné et enregistré', () => {
+  const gnssJava = fs.readFileSync(
+    path.join(rootDir, 'android/app/src/main/java/com/assistant/memoire/NativeGnssPlugin.java'),
+    'utf8',
+  );
+  assert.equal(gnssJava.includes('LocationManager.GPS_PROVIDER'), true);
+  assert.equal(gnssJava.includes('removeUpdates'), true);
+  assert.equal(gnssJava.includes('handleOnPause'), true);
+  assert.equal(gnssJava.includes('cancelAcquisition'), true);
+  assert.equal(gnssJava.includes('com.google.android.gms'), false, 'Aucune dépendance Google Play Services');
+
+  const mainActivity = fs.readFileSync(
+    path.join(rootDir, 'android/app/src/main/java/com/assistant/memoire/MainActivity.java'),
+    'utf8',
+  );
+  assert.equal(mainActivity.includes('registerPlugin(NativeGnssPlugin.class)'), true);
+});
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\nRésumé localisation : ${results.length - failed.length}/${results.length} réussis`);
 if (failed.length > 0) {

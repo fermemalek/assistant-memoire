@@ -1,0 +1,102 @@
+# LIAISON TECHNIQUE — Assistant Mémoire 2.0
+
+**Autorité :** Maestro  
+**Coordination :** Ingénieur ChatGPT  
+**Exécution :** Antigravity IDE  
+**Branche de développement exclusive :** `develop/maestro-2.0` (`main` protégée sur `130deee`)  
+**Dernière mise à jour :** 06/12/2026
+
+---
+
+## 1. Décisions du Maestro
+
+1. **Protection de `main` et des utilisateurs :** Aucune modification directe sur `main`, aucune Release officielle ni déploiement GitHub Pages avant validation complète.
+2. **Séparation des APK expérimentaux :** Variante Android dédiée `experimental` (`applicationIdSuffix ".experimental"`, nom `Assistant Mémoire Exp`) installable en parallèle de l'application officielle sans désinstallation ni perte de données.
+3. **Signature officielle persistante :** Préparation de `signingConfigs.release` via variables d'environnement / GitHub Secrets. **Aucune bascule de la signature officielle avant validation physique réelle de la restauration chiffrée.** Aucune clé privée dans le dépôt ni dans les rapports.
+4. **Suppression du `08:30` imposé :** Une tâche sans horaire conserve une heure nulle ; `08:30` devient uniquement un rappel matinal groupé configurable.
+5. **GPS autonome sans GSM :** Plugin natif Android léger `NativeGnssPlugin` (`LocationManager.GPS_PROVIDER`), sans dépendance Google Play Services, avec arrêt automatique borné pour préserver la batterie.
+6. **Contraintes permanentes :** Zéro abonnement obligatoire, Offline-First, priorité batterie, préservation des données, aucun résultat de test inventé.
+
+---
+
+## 2. Journal des interventions & commits (`develop/maestro-2.0`)
+
+| Commit | Auteur | Chantier | Détail |
+|---|---|---|---|
+| `976ef4c` | Ingénieur ChatGPT | Météo | Sécurisation initiale des données météorologiques |
+| `40edbab` | Ingénieur ChatGPT | Météo | Correction interface météo |
+| `2476038` | Antigravity IDE | Météo (Ordre 002) | Cache validé, anti-race-condition, 0 repli Alger, tests météo (`10/10`) |
+| `b38bc7a` | Antigravity IDE | CI (Ordre 002) | Workflow isolé `.github/workflows/maestro-validation.yml` |
+| `aa2a250` | Ingénieur ChatGPT | Alarmes | Conservation des alarmes en attente + `VISIBILITY_PRIVATE` |
+| `cca35e9` | Antigravity IDE | Localisation (Ordre 003) | Suppression défaut Alger, états `gps`/`last_known`/`manual`/`unknown`, précision/ancienneté |
+| `d93c304` | Antigravity IDE | Ordre 004 — Lot A | Restauration chiffrée transactionnelle + rollback + UI + flavor `.experimental` + SHA build + `test-backup.mjs` |
+| `0c61779` | Antigravity IDE | Ordre 004 — Lot C | Suppression 08h30 imposé, parsing horaires FR/AR/Darja, section **En retard** vs **Prochain rappel**, `test-schedule-parsing.mjs` |
+| `084cb53` | Antigravity IDE | Ordre 004 — Lot B | Préservation des alarmes valides, statuts `exact`/`approximate`/`failed`/`missed`, journal local durable, canal privé versionné v2 + `setPublicVersion`, `test-alarms.mjs` |
+| `e33f271` | Antigravity IDE | Ordre 004 — Lot D | Plugin GNSS natif `NativeGnssPlugin.java` (`LocationManager.GPS_PROVIDER`, sans GMS, arrêt auto borné), intégré dans `geoRadarService.ts` |
+
+---
+
+## 3. Résultats CI GitHub Actions (`Maestro Validation`)
+
+| Run ID | Commit | Statut | Artefact / Lien |
+|---|---|---|---|
+| `47621064699` | `b38bc7a` | SUCCESS | https://github.com/fermemalek/assistant-memoire/actions/runs/47621064699 |
+| `47621232892` | `aa2a250` | SUCCESS | https://github.com/fermemalek/assistant-memoire/actions/runs/47621232892 |
+| `47623251320` | `cca35e9` | SUCCESS | Artefact `15976905754` — https://github.com/fermemalek/assistant-memoire/actions/runs/47623251320 |
+| *(à compléter après push)* | Lot 004 (`d93c304`..`e33f271`+) | En attente de run | Voir le rapport de liaison N° 004 |
+
+---
+
+## 4. Retours physiques du client
+
+- **Alarmes (APK `cca35e9`) :**
+  - Application fermée : alarme déclenchée.
+  - Mode Ne pas déranger : alarme déclenchée.
+  - Redémarrage sans arrêt préalable : notification reçue.
+  - Arrêt avant redémarrage : aucune notification *(à clarifier : retrait des récents vs arrêt forcé Android ; l'arrêt forcé Android empêche nativement tout `BroadcastReceiver` tant que l'utilisateur ne rouvre pas l'app — restriction système respectée sans tentative de contournement).*
+- **Capture réelle (06/12/2026) :**
+  - Localisation Bouirat El Hedab OK après GSM ; carte météo lisible.
+  - Version figée sur `v1.4.2` -> **corrigée** (`v2.0.0-exp+<sha>`).
+  - À 08h29, Prochain rappel affichait 08h25 -> **corrigé** (section **En retard** dédiée).
+  - Titre contenant 13h avec heure 08h25 + 08h30 imposé -> **corrigés** (parsing FR/AR/Darja renforcé, heure détectée affichée avant validation, 08h30 réservé au rappel matinal groupé optionnel).
+
+---
+
+## 5. Procédure de configuration GitHub Secrets (Signature Officielle Persistante)
+
+> **Règle absolue :** Ne jamais committer le fichier `.jks`/`.keystore` ni aucun mot de passe dans Git ou dans un rapport. **Ne pas activer la bascule sur `build-apk.yml` avant validation physique de la restauration `.enc.json` par le client.**
+
+1. **Génération locale hors dépôt** (sur un poste sécurisé avec JDK 17+) :
+   ```bash
+   keytool -genkeypair -v \
+     -keystore assistant-memoire-release.jks \
+     -keyalg RSA -keysize 2048 -validity 10000 \
+     -alias assistant-memoire-release
+   ```
+   Conserver une copie chiffrée hors-ligne du keystore et de ses mots de passe.
+2. **Encodage Base64 (sans retour à la ligne)** :
+   ```bash
+   base64 -w 0 assistant-memoire-release.jks > keystore.b64
+   ```
+3. **Ajout dans GitHub → Settings → Secrets and variables → Actions :**
+   - `ANDROID_KEYSTORE_BASE64` : contenu de `keystore.b64`
+   - `ANDROID_KEYSTORE_PASSWORD` : mot de passe du keystore
+   - `ANDROID_KEY_ALIAS` : `assistant-memoire-release`
+   - `ANDROID_KEY_PASSWORD` : mot de passe de la clé
+4. **Activation ultérieure (après feu vert Maestro) :** Dans le workflow officiel uniquement, décoder le secret vers un fichier temporaire du runner (`ANDROID_KEYSTORE_PATH`), exécuter `./gradlew assembleOfficialRelease`, puis supprimer le fichier temporaire.
+
+---
+
+## 6. Problèmes ouverts & tests physiques restants
+
+1. **Test physique de restauration chiffrée** (export `.enc.json` depuis l'app officielle -> import dans `Assistant Mémoire Exp` avec la clé papier).
+2. **Test physique de mise à jour en place** entre deux builds successifs de `Assistant Mémoire Exp` (vérifier la conservation de SQLite + `localStorage` grâce au `versionCode` croissant — noter qu'en `assembleExperimentalDebug`, le certificat debug reste éphémère sur runner CI tant qu'un keystore expérimental dédié n'est pas également configuré en secret si l'on souhaite des mises à jour en place entre deux builds expérimentaux).
+3. **Test physique GNSS en mode avion (extérieur, vue ciel dégagée)** avec `NativeGnssPlugin` (`LocationManager.GPS_PROVIDER`) + relevé réel de consommation batterie.
+4. **Test physique écran verrouillé** du canal privé `assistant-memoire-alarms-v2` + `setPublicVersion`.
+5. Clarifier le cas « arrêt avant redémarrage » (retrait des applications récentes vs « Forcer l'arrêt » système).
+
+---
+
+## 7. Responsable du prochain chantier
+
+- **Ingénieur ChatGPT / Maestro :** Vérifier le run GitHub Actions du lot 004, transmettre l'APK `Assistant Mémoire Exp` au client pour les tests physiques (restauration `.enc.json`, mode avion GNSS, écran verrouillé v2, section En retard), puis décider du feu vert pour la configuration des GitHub Secrets de signature persistante.

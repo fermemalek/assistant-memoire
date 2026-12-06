@@ -7,9 +7,24 @@ export interface NativeAlarmItem {
   body: string;
 }
 
+export interface NativeAlarmScheduleResult {
+  scheduled: number;
+  exactCount?: number;
+  approximateCount?: number;
+  failedCount?: number;
+}
+
+export interface NativeAlarmEvent {
+  timestampMs: number;
+  status: string;
+  alarmId: number;
+  label: string;
+}
+
 export interface AlarmClockPluginInterface {
-  scheduleAlarms(options: { alarms: NativeAlarmItem[] }): Promise<{ scheduled: number }>;
+  scheduleAlarms(options: { alarms: NativeAlarmItem[] }): Promise<NativeAlarmScheduleResult>;
   cancelAllAlarms(): Promise<{ cancelled: boolean }>;
+  getAlarmEvents(): Promise<{ events: NativeAlarmEvent[] }>;
   isIgnoringBatteryOptimizations(): Promise<{ ignoring: boolean }>;
   requestIgnoreBatteryOptimizations(): Promise<{ alreadyIgnoring: boolean; prompted: boolean }>;
 }

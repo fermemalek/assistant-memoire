@@ -51,6 +51,12 @@ jobs:
       - name: Encrypted backup & transactional restore test suite
         run: node scripts/test-backup.mjs
 
+      - name: Schedule parsing & overdue reminders test suite
+        run: node scripts/test-schedule-parsing.mjs
+
+      - name: Alarm reliability & privacy channel test suite
+        run: node scripts/test-alarms.mjs
+
       - name: Build web bundle
         env:
           VITE_BUILD_SHA: ${{ github.sha }}

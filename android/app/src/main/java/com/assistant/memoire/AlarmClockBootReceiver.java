@@ -10,7 +10,7 @@ import org.json.JSONObject;
 
 /**
  * Reprogramme automatiquement toutes les alarmes setAlarmClock après un redémarrage
- * ou une mise à jour de l'application.
+ * ou une mise à jour de l'application, et journalise les alarmes manquées pour réconciliation.
  */
 public class AlarmClockBootReceiver extends BroadcastReceiver {
     @Override
@@ -29,6 +29,7 @@ public class AlarmClockBootReceiver extends BroadcastReceiver {
 
     public static void restoreAlarms(Context context) {
         try {
+            AlarmClockReceiver.ensureChannel(context);
             SharedPreferences prefs = context.getSharedPreferences(
                 AlarmClockReceiver.PREFS_NAME,
                 Context.MODE_PRIVATE
@@ -45,9 +46,17 @@ public class AlarmClockBootReceiver extends BroadcastReceiver {
                 long triggerAtMs = obj.optLong("triggerAtMs", 0L);
                 String title = obj.optString("title", "Rappel Assistant Mémoire");
                 String body = obj.optString("body", "");
-                if (id > 0 && triggerAtMs > now + 2000L) {
-                    AlarmClockPlugin.scheduleSingleAlarmClock(context, id, triggerAtMs, title, body);
-                    validFuture.put(obj);
+                if (id <= 0) continue;
+
+                if (triggerAtMs > now + 2000L) {
+                    int outcome = AlarmClockPlugin.scheduleSingleAlarmClock(context, id, triggerAtMs, title, body);
+                    if (outcome != AlarmClockPlugin.RESULT_FAILED) {
+                        validFuture.put(obj);
+                    } else {
+                        AlarmClockReceiver.recordNativeEvent(context, "failed_after_boot", id, title);
+                    }
+                } else {
+                    AlarmClockReceiver.recordNativeEvent(context, "missed_after_boot", id, title);
                 }
             }
             prefs.edit().putString(AlarmClockReceiver.PREFS_KEY_ALARMS, validFuture.toString()).apply();

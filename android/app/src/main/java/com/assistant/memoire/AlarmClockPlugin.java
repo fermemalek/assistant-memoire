@@ -20,33 +20,52 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.HashSet;
+import java.util.Set;
+
 /**
  * Plugin Capacitor natif :
- * - Programme les rappels horaires via AlarmManager.setAlarmClock (icône réveil système + réveil même après « Tout fermer »).
- * - Demande l'exemption d'optimisation batterie (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) contre les coupures ColorOS.
+ * - Programme les rappels horaires via AlarmManager.setAlarmClock (exact) ou setAndAllowWhileIdle (approximatif).
+ * - Préserve les alarmes valides existantes en cas d'échec partiel (ne supprime jamais tout avant de programmer).
+ * - Demande l'exemption d'optimisation batterie (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).
  */
 @CapacitorPlugin(name = "AlarmClock")
 public class AlarmClockPlugin extends Plugin {
+
+    public static final int RESULT_FAILED = 0;
+    public static final int RESULT_EXACT = 1;
+    public static final int RESULT_APPROXIMATE = 2;
 
     @PluginMethod
     public void scheduleAlarms(PluginCall call) {
         Context context = getContext();
         AlarmClockReceiver.ensureChannel(context);
 
-        // Annule les anciennes alarmes gérées avant de reprogrammer
-        cancelStoredAlarms(context);
+        SharedPreferences prefs = context.getSharedPreferences(
+            AlarmClockReceiver.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        JSONArray previousStored = readStoredAlarms(prefs);
 
         JSArray alarms = call.getArray("alarms");
-        if (alarms == null) {
+        if (alarms == null || alarms.length() == 0) {
+            cancelRemovedAlarms(context, previousStored, new HashSet<Integer>());
+            prefs.edit().putString(AlarmClockReceiver.PREFS_KEY_ALARMS, "[]").apply();
             JSObject ret = new JSObject();
             ret.put("scheduled", 0);
+            ret.put("exactCount", 0);
+            ret.put("approximateCount", 0);
+            ret.put("failedCount", 0);
             call.resolve(ret);
             return;
         }
 
         long now = System.currentTimeMillis();
-        JSONArray stored = new JSONArray();
-        int scheduledCount = 0;
+        JSONArray nextStored = new JSONArray();
+        Set<Integer> nextIds = new HashSet<>();
+        int exactCount = 0;
+        int approximateCount = 0;
+        int failedCount = 0;
 
         for (int i = 0; i < alarms.length(); i++) {
             JSONObject obj = alarms.optJSONObject(i);
@@ -58,28 +77,75 @@ public class AlarmClockPlugin extends Plugin {
 
             if (id <= 0 || triggerAtMs <= now + 1500L) continue;
 
-            if (scheduleSingleAlarmClock(context, id, triggerAtMs, title, body)) {
-                stored.put(obj);
-                scheduledCount++;
+            int outcome = scheduleSingleAlarmClock(context, id, triggerAtMs, title, body);
+            if (outcome == RESULT_EXACT) {
+                nextStored.put(obj);
+                nextIds.add(id);
+                exactCount++;
+            } else if (outcome == RESULT_APPROXIMATE) {
+                nextStored.put(obj);
+                nextIds.add(id);
+                approximateCount++;
+            } else {
+                failedCount++;
+                AlarmClockReceiver.recordNativeEvent(context, "failed", id, title);
             }
         }
 
-        SharedPreferences prefs = context.getSharedPreferences(
-            AlarmClockReceiver.PREFS_NAME,
-            Context.MODE_PRIVATE
-        );
-        prefs.edit().putString(AlarmClockReceiver.PREFS_KEY_ALARMS, stored.toString()).apply();
+        int scheduledTotal = exactCount + approximateCount;
+
+        // Préserve les anciennes alarmes valides si aucune nouvelle programmation n'a réussi malgré des candidates
+        if (scheduledTotal == 0 && failedCount > 0 && previousStored.length() > 0) {
+            JSObject ret = new JSObject();
+            ret.put("scheduled", 0);
+            ret.put("exactCount", 0);
+            ret.put("approximateCount", 0);
+            ret.put("failedCount", failedCount);
+            call.resolve(ret);
+            return;
+        }
+
+        // N'annule que les anciennes alarmes absentes du nouveau jeu valide
+        cancelRemovedAlarms(context, previousStored, nextIds);
+        prefs.edit().putString(AlarmClockReceiver.PREFS_KEY_ALARMS, nextStored.toString()).apply();
 
         JSObject ret = new JSObject();
-        ret.put("scheduled", scheduledCount);
+        ret.put("scheduled", scheduledTotal);
+        ret.put("exactCount", exactCount);
+        ret.put("approximateCount", approximateCount);
+        ret.put("failedCount", failedCount);
         call.resolve(ret);
     }
 
     @PluginMethod
     public void cancelAllAlarms(PluginCall call) {
-        cancelStoredAlarms(getContext());
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(
+            AlarmClockReceiver.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        JSONArray previousStored = readStoredAlarms(prefs);
+        cancelRemovedAlarms(context, previousStored, new HashSet<Integer>());
+        prefs.edit().putString(AlarmClockReceiver.PREFS_KEY_ALARMS, "[]").apply();
         JSObject ret = new JSObject();
         ret.put("cancelled", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getAlarmEvents(PluginCall call) {
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(
+            AlarmClockReceiver.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String raw = prefs.getString(AlarmClockReceiver.PREFS_KEY_EVENTS, "[]");
+        JSObject ret = new JSObject();
+        try {
+            ret.put("events", new JSArray(raw));
+        } catch (Exception e) {
+            ret.put("events", new JSArray());
+        }
         call.resolve(ret);
     }
 
@@ -133,7 +199,7 @@ public class AlarmClockPlugin extends Plugin {
         return pm.isIgnoringBatteryOptimizations(context.getPackageName());
     }
 
-    public static boolean scheduleSingleAlarmClock(
+    public static int scheduleSingleAlarmClock(
         Context context,
         int alarmId,
         long triggerAtMs,
@@ -141,7 +207,7 @@ public class AlarmClockPlugin extends Plugin {
         String body
     ) {
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (alarmManager == null) return false;
+        if (alarmManager == null) return RESULT_FAILED;
 
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -172,15 +238,14 @@ public class AlarmClockPlugin extends Plugin {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, operationIntent);
-                return true;
+                return RESULT_APPROXIMATE;
             }
-            // AlarmManager.setAlarmClock : affiche l'icône de réveil système et contourne Doze / ColorOS
             AlarmManager.AlarmClockInfo clockInfo = new AlarmManager.AlarmClockInfo(
                 triggerAtMs,
                 showPendingIntent
             );
             alarmManager.setAlarmClock(clockInfo, operationIntent);
-            return true;
+            return RESULT_EXACT;
         } catch (SecurityException se) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -188,44 +253,50 @@ public class AlarmClockPlugin extends Plugin {
                 } else {
                     alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMs, operationIntent);
                 }
-                return true;
+                return RESULT_APPROXIMATE;
             } catch (Exception ignored) {
-                return false;
+                return RESULT_FAILED;
             }
         } catch (Exception ignored) {
-            return false;
+            return RESULT_FAILED;
         }
     }
 
-    private static void cancelStoredAlarms(Context context) {
-        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        SharedPreferences prefs = context.getSharedPreferences(
-            AlarmClockReceiver.PREFS_NAME,
-            Context.MODE_PRIVATE
-        );
+    private static JSONArray readStoredAlarms(SharedPreferences prefs) {
         String raw = prefs.getString(AlarmClockReceiver.PREFS_KEY_ALARMS, "[]");
+        try {
+            return new JSONArray(raw);
+        } catch (Exception ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private static void cancelRemovedAlarms(
+        Context context,
+        JSONArray previousStored,
+        Set<Integer> keepIds
+    ) {
+        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager == null) return;
 
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             piFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
 
-        try {
-            JSONArray arr = new JSONArray(raw);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject obj = arr.optJSONObject(i);
-                if (obj == null) continue;
-                int id = obj.optInt("id", -1);
-                if (id <= 0 || alarmManager == null) continue;
+        for (int i = 0; i < previousStored.length(); i++) {
+            JSONObject obj = previousStored.optJSONObject(i);
+            if (obj == null) continue;
+            int id = obj.optInt("id", -1);
+            if (id <= 0 || keepIds.contains(id)) continue;
+            try {
                 Intent receiverIntent = new Intent(context, AlarmClockReceiver.class);
                 PendingIntent pi = PendingIntent.getBroadcast(context, id, receiverIntent, piFlags);
                 alarmManager.cancel(pi);
                 pi.cancel();
+            } catch (Exception ignored) {
+                // Ignore
             }
-        } catch (Exception ignored) {
-            // Ignore
         }
-
-        prefs.edit().putString(AlarmClockReceiver.PREFS_KEY_ALARMS, "[]").apply();
     }
 }

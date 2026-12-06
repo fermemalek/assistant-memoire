@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -50,7 +51,9 @@ public class AlarmClockBootReceiver extends BroadcastReceiver {
 
                 if (triggerAtMs > now + 2000L) {
                     int outcome = AlarmClockPlugin.scheduleSingleAlarmClock(context, id, triggerAtMs, title, body);
-                    if (outcome != AlarmClockPlugin.RESULT_FAILED) {
+                    boolean restored = outcome != AlarmClockPlugin.RESULT_FAILED;
+                    Log.i("AssistantAlarmBoot", "Alarm " + id + " restored=" + restored + " outcome=" + outcome);
+                    if (restored) {
                         validFuture.put(obj);
                     } else {
                         AlarmClockReceiver.recordNativeEvent(context, "failed_after_boot", id, title);
@@ -60,8 +63,8 @@ public class AlarmClockBootReceiver extends BroadcastReceiver {
                 }
             }
             prefs.edit().putString(AlarmClockReceiver.PREFS_KEY_ALARMS, validFuture.toString()).apply();
-        } catch (Exception ignored) {
-            // Aucun blocage au démarrage
+        } catch (Exception error) {
+            Log.e("AssistantAlarmBoot", "Alarm restoration failed", error);
         }
     }
 }

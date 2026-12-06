@@ -150,7 +150,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [showCityPicker, setShowCityPicker] = useState(false);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const today = useMemo(() => new Date(), []);
+  const today = new Date();
   const todayIso = toIsoDate(today);
   const tintClass = getDaylightTintClass();
 
@@ -643,7 +643,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </div>
               <div className="mb-1 flex items-center justify-between">
                 <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-                  ⭐ PROCHAIN RAPPEL
+                  {!nextTask.heure ? 'TÂCHE SANS HORAIRE' : normalizeHeureForSort(nextTask.heure) < new Date().toTimeString().slice(0, 5) ? 'RAPPEL EN RETARD' : '⭐ PROCHAIN RAPPEL'}
                 </span>
                 {nextTask.heure && (
                   <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-xs">

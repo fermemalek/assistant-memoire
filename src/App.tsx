@@ -387,18 +387,7 @@ export const App: React.FC = () => {
 
   // Traitement automatique file hors-ligne + sauvegarde quotidienne dès retour réseau
   const handleNetworkStableSync = useCallback(async () => {
-    const processed = await voiceService.processOfflineQueue(
-      latestContextRef.current.currentCity,
-      (createdTask) => {
-        setTaches((prev) => [createdTask, ...prev]);
-      },
-    );
-    if (processed > 0) {
-      const refreshedAudio = await dbService.getFileAudio();
-      setAudioQueue(refreshedAudio);
-      showToast(`${processed} mémo${processed > 1 ? 's' : ''} hors-ligne traité${processed > 1 ? 's' : ''}`);
-    }
-
+    // Les mémos restent en attente de validation explicite.
     const backupRes = await runDailyEncryptedBackup(false);
     if (backupRes.ok) {
       setBackupBadgeLabel(getBackupBadgeLabel());
@@ -574,16 +563,16 @@ export const App: React.FC = () => {
     setIsRecording(false);
     const result = await voiceService.stopRecording(currentCity, undefined, targetDateIso);
 
+    if (result.audioEntry) {
+      setAudioQueue((prev) => [result.audioEntry!, ...prev]);
+    }
     if (result.queuedOffline || !result.extracted) {
-      if (result.audioEntry) {
-        setAudioQueue((prev) => [result.audioEntry!, ...prev]);
-      }
       showToast('Audio conservé (hors-ligne ou transcription impossible)');
       return;
     }
 
     // Montre la tâche extraite à l'utilisateur pour validation avant programmation
-    setPendingVoiceDraft({ draft: result.extracted });
+    setPendingVoiceDraft({ draft: result.extracted, sourceAudioId: result.audioEntry?.id });
   };
 
   const handleConfirmVoiceDraft = async (validatedTask: Tache) => {
@@ -628,8 +617,11 @@ export const App: React.FC = () => {
   };
 
   const handleConvertAudioToTask = async (entry: FileAudio) => {
-    const phrase =
-      entry.transcription?.trim() || (currentCity ? `Mémo vocal à ${currentCity}` : 'Mémo vocal');
+    const phrase = entry.transcription?.trim() || window.prompt('Transcription indisponible. Écoutez le mémo puis saisissez son contenu :')?.trim();
+    if (!phrase) {
+      showToast('Audio conservé : aucune transcription disponible');
+      return;
+    }
     const extracted = await routeToAI(phrase, currentCity, isOnline);
     // Montre d'abord à l'utilisateur pour validation ; l'audio ne sera supprimé qu'une fois validé
     setPendingVoiceDraft({ draft: extracted, sourceAudioId: entry.id });

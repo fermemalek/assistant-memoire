@@ -233,7 +233,7 @@ class VoiceService {
     await dbService.addFileAudio(audioEntry);
 
     // Hors-ligne strict ou échec de transcription : on conserve l'audio brut dans file_audio
-    if (!online || !hasValidTranscript) {
+    if (!hasValidTranscript) {
       return {
         audioEntry,
         extracted: null,
@@ -242,11 +242,10 @@ class VoiceService {
     }
 
     try {
-      const extracted = await routeToAI(rawTranscript, currentCity, true, targetDateIso);
-      // Analyse et transformation réussies -> suppression automatique de l'audio brut de file_audio
-      await dbService.deleteFileAudio(audioEntry.id);
+      const extracted = await routeToAI(rawTranscript, currentCity, online, targetDateIso);
+      // Conserver le mémo jusqu'à la validation explicite dans App.tsx.
       return {
-        audioEntry: null,
+        audioEntry,
         extracted,
         queuedOffline: false,
       };

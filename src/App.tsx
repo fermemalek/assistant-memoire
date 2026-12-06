@@ -830,6 +830,15 @@ export const App: React.FC = () => {
         onConfigSaved={(msg) => showToast(msg)}
         onSimulateGpsApproach={handleSimulateGpsApproach}
         onBackupCompleted={(label) => setBackupBadgeLabel(label)}
+        onRestoreCompleted={async () => {
+          const [freshTaches, freshRemarques] = await Promise.all([
+            dbService.getTaches(),
+            dbService.getRemarques(),
+          ]);
+          setTaches(freshTaches);
+          setRemarques(freshRemarques);
+          showToast('Données locales restaurées avec succès');
+        }}
         onSimulateVoicePhrase={handleSimulateVoicePhrase}
         onSyncNow={() => runCloudSync(true)}
         onTestAlarm={handleTestNativeAlarm}

@@ -50,7 +50,7 @@ import {
   toIsoDate,
 } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
-import { APP_VERSION } from '../version';
+import { APP_VERSION_LABEL } from '../version';
 import type { WebAlarmPopup } from '../services/notificationService';
 
 interface HomeScreenProps {
@@ -272,8 +272,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="rounded-full bg-white/80 px-2.5 py-1 font-mono text-[11px] font-bold text-slate-500 border border-slate-200/70">
-              v{APP_VERSION}
+            <span className="rounded-full bg-white/80 px-2 py-1 font-mono text-[10px] font-bold text-slate-500 border border-slate-200/70">
+              v{APP_VERSION_LABEL}
             </span>
             <button
               type="button"

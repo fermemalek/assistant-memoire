@@ -8,6 +8,7 @@ import {
   Printer,
   Save,
   ShieldCheck,
+  Upload,
   Volume2,
   X,
 } from 'lucide-react';
@@ -22,11 +23,12 @@ import {
   downloadManualEncryptedBackup,
   ensureRecoveryKey,
   markRecoveryKeyPrinted,
+  restoreEncryptedBackupTransactional,
   runDailyEncryptedBackup,
 } from '../services/backupService';
 import { playRingtoneA, playRingtoneB } from '../services/geoRadarService';
 import { getLastSyncLabel } from '../services/supabaseSync';
-import { APP_VERSION } from '../version';
+import { APP_VERSION_LABEL } from '../version';
 
 interface TechMenuModalProps {
   isOpen: boolean;
@@ -35,6 +37,7 @@ interface TechMenuModalProps {
   onConfigSaved: (message: string) => void;
   onSimulateGpsApproach: (city: string, speedKmh: number) => Promise<void>;
   onBackupCompleted: (label: string) => void;
+  onRestoreCompleted: () => Promise<void>;
   onSimulateVoicePhrase: (phrase: string) => Promise<void>;
   onSyncNow: () => Promise<{ ok: boolean; message: string }>;
   onTestAlarm: () => Promise<string>;
@@ -73,6 +76,7 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
   onConfigSaved,
   onSimulateGpsApproach,
   onBackupCompleted,
+  onRestoreCompleted,
   onSimulateVoicePhrase,
   onSyncNow,
   onTestAlarm,
@@ -80,6 +84,10 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
   const [config, setConfig] = useState<TechConfig>(() => loadTechConfig());
   const [savedNotice, setSavedNotice] = useState<{ text: string; isError?: boolean } | null>(null);
   const [isBusyBackup, setIsBusyBackup] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
+  const [restoreKeyInput, setRestoreKeyInput] = useState('');
+  const [restoreFileContent, setRestoreFileContent] = useState<string | null>(null);
+  const [restoreFileName, setRestoreFileName] = useState<string>('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [recoveryInfo, setRecoveryInfo] = useState(() => ensureRecoveryKey());
   const [showKeyValue, setShowKeyValue] = useState(recoveryInfo.isFirstDisplay);
@@ -179,6 +187,48 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
     }
   };
 
+  const handleSelectBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setRestoreFileContent(text);
+      setRestoreFileName(file.name);
+      notify(`Fichier prêt : ${file.name}`);
+    } catch {
+      notify('Impossible de lire le fichier sélectionné.', true);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleRestoreBackup = async () => {
+    if (!restoreFileContent) {
+      notify('Sélectionnez d’abord un fichier .enc.json.', true);
+      return;
+    }
+    const keyToUse = restoreKeyInput.trim() || recoveryInfo.key;
+    setIsRestoring(true);
+    try {
+      const res = await restoreEncryptedBackupTransactional(restoreFileContent, keyToUse);
+      if (res.ok) {
+        await onRestoreCompleted();
+        setRestoreFileContent(null);
+        setRestoreFileName('');
+        notify(res.message);
+      } else {
+        notify(res.message, true);
+      }
+    } catch (err) {
+      notify(
+        `Erreur de restauration : ${err instanceof Error ? err.message : 'échec inconnu'}`,
+        true,
+      );
+    } finally {
+      setIsRestoring(false);
+    }
+  };
+
   const handlePrintKey = () => {
     markRecoveryKeyPrinted();
     setRecoveryInfo(ensureRecoveryKey());
@@ -212,7 +262,7 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="h-5 w-5" />
             <h2 className="text-base font-bold">
-              Menu Technique <span className="font-mono text-xs text-sky-300">v{APP_VERSION}</span>
+              Menu Technique <span className="font-mono text-xs text-sky-300">v{APP_VERSION_LABEL}</span>
             </h2>
           </div>
           <button
@@ -384,6 +434,46 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
                 <Download className="h-3.5 w-3.5" />
                 Export .enc.json
               </button>
+            </div>
+
+            {/* Restauration transactionnelle d'une sauvegarde chiffrée */}
+            <div className="space-y-2 border-t border-stone-200 pt-3">
+              <p className="text-xs font-bold text-[#0F2537]">
+                Restaurer une sauvegarde (.enc.json)
+              </p>
+              <p className="text-[11px] text-[#636E72]">
+                Vérifie la clé et l’intégrité avant écriture, avec sauvegarde de sécurité préalable
+                et retour arrière automatique en cas d’erreur.
+              </p>
+              <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-400 bg-[#F7F7F5] px-3 py-2 text-xs font-semibold text-[#0F2537]">
+                <Upload className="h-3.5 w-3.5" />
+                <span className="truncate">
+                  {restoreFileName || 'Choisir un fichier .enc.json'}
+                </span>
+                <input
+                  type="file"
+                  accept=".json,.enc.json,application/json"
+                  onChange={handleSelectBackupFile}
+                  className="hidden"
+                />
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={restoreKeyInput}
+                  onChange={(e) => setRestoreKeyInput(e.target.value)}
+                  placeholder={`Clé papier (défaut : ${recoveryInfo.key.slice(0, 7)}…)`}
+                  className="flex-1 rounded-xl border border-stone-300 bg-[#F7F7F5] px-2.5 py-1.5 font-mono text-xs focus:border-[#0F2537] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={isRestoring || !restoreFileContent}
+                  onClick={handleRestoreBackup}
+                  className="shrink-0 rounded-xl bg-[#0F2537] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {isRestoring ? 'Restauration…' : 'Restaurer'}
+                </button>
+              </div>
             </div>
           </section>
 

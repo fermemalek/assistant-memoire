@@ -69,7 +69,7 @@ function deserializeTacheRow(row: Record<string, unknown>): Tache {
     jour_semaine: row.jour_semaine as Tache['jour_semaine'],
     date: String(row.date),
     heure: typeof row.heure === 'string' ? row.heure : undefined,
-    lieu_wilaya: String(row.lieu_wilaya ?? 'Alger'),
+    lieu_wilaya: String(row.lieu_wilaya ?? ''),
     lieu_personnalise: String(row.lieu_personnalise ?? ''),
     activite: row.activite as Tache['activite'],
     statut: row.statut as Tache['statut'],
@@ -711,6 +711,109 @@ class OfflineDatabaseService {
     } else {
       await this.addTache(tache);
     }
+  }
+
+  /**
+   * Remplace atomiquement toutes les tâches et remarques (utilisé par la restauration chiffrée).
+   * Garantit un rollback en cas d'échec partiel ou d'interruption.
+   */
+  async replaceAllDataTransactional(taches: Tache[], remarques: Remarque[]): Promise<void> {
+    await this.init();
+
+    const normalizedTaches = taches.map((tache) => {
+      const isDaily = tache.frequence === 'quotidien';
+      const startDate = tache.date_debut ?? tache.date;
+      return {
+        ...tache,
+        jour_semaine: tache.jour_semaine || getJourSemaineFromIso(tache.date),
+        frequence: isDaily ? ('quotidien' as const) : ('ponctuel' as const),
+        date_debut: startDate,
+        date_fin: isDaily ? tache.date_fin || getEndOfMonthIso(startDate) : undefined,
+        validations_dates: Array.isArray(tache.validations_dates) ? tache.validations_dates : [],
+      };
+    });
+
+    if (this.engine === 'sqlite' && this.sqliteDb) {
+      await this.sqliteDb.execute('BEGIN TRANSACTION;', false);
+      try {
+        await this.sqliteDb.execute('DELETE FROM taches;', false);
+        await this.sqliteDb.execute('DELETE FROM remarques;', false);
+
+        for (const t of normalizedTaches) {
+          await this.sqliteDb.run(
+            `INSERT INTO taches
+             (id, titre, jour_semaine, date, heure, lieu_wilaya, lieu_personnalise, activite, statut, montant_dzd, frequence, date_debut, date_fin, validations_dates)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              t.id,
+              t.titre,
+              t.jour_semaine,
+              t.date,
+              t.heure ?? null,
+              t.lieu_wilaya,
+              t.lieu_personnalise,
+              t.activite,
+              t.statut,
+              t.montant_dzd ?? null,
+              t.frequence,
+              t.date_debut,
+              t.date_fin ?? null,
+              JSON.stringify(t.validations_dates ?? []),
+            ],
+            false,
+          );
+        }
+
+        for (const r of remarques) {
+          await this.sqliteDb.run(
+            'INSERT INTO remarques (id, texte, cree_le, modifie_le) VALUES (?, ?, ?, ?);',
+            [r.id, r.texte, r.cree_le, r.modifie_le],
+            false,
+          );
+        }
+
+        await this.sqliteDb.execute('COMMIT;', false);
+      } catch (err) {
+        try {
+          await this.sqliteDb.execute('ROLLBACK;', false);
+        } catch {
+          // Ignore rollback error
+        }
+        throw err;
+      }
+    } else if (this.engine === 'indexeddb' && this.idb) {
+      await new Promise<void>((resolve, reject) => {
+        if (!this.idb) return reject(new Error('IndexedDB non initialisée'));
+        const tx = this.idb.transaction(['taches', 'remarques'], 'readwrite');
+        const tacheStore = tx.objectStore('taches');
+        const remarqueStore = tx.objectStore('remarques');
+        tacheStore.clear();
+        remarqueStore.clear();
+        for (const t of normalizedTaches) {
+          tacheStore.put(t);
+        }
+        for (const r of remarques) {
+          remarqueStore.put(r);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('Erreur transaction IndexedDB'));
+        tx.onabort = () => reject(tx.error ?? new Error('Transaction IndexedDB annulée'));
+      });
+    } else {
+      const prevTaches = localStorage.getItem(`${LS_PREFIX}taches`);
+      const prevRemarques = localStorage.getItem(`${LS_PREFIX}remarques`);
+      try {
+        this.lsSetAll('taches', normalizedTaches);
+        this.lsSetAll('remarques', remarques);
+      } catch (err) {
+        if (prevTaches !== null) localStorage.setItem(`${LS_PREFIX}taches`, prevTaches);
+        if (prevRemarques !== null) localStorage.setItem(`${LS_PREFIX}remarques`, prevRemarques);
+        throw err;
+      }
+    }
+
+    markSeededOnce();
+    this.markBackupDone();
   }
 
   markBackupDone(): void {

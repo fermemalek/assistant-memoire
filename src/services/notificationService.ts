@@ -120,6 +120,7 @@ function checkDueWebAlarms(): void {
 
   for (const task of taches) {
     if (!isTaskActiveOnDate(task, todayIso) || isTaskDoneOnDate(task, todayIso)) continue;
+    if (!task.heure?.trim()) continue;
     const triggerAt = buildTriggerDate(todayIso, task.heure).getTime();
     const key = `${task.id}|${todayIso}|${task.heure || DEFAULT_ALARM_TIME}`;
     if (fired[key]) continue;
@@ -301,6 +302,7 @@ export async function syncAlarms(
   const candidates: Array<{ id: number; at: Date; title: string; body: string }> = [];
 
   for (const task of taches) {
+    if (!task.heure?.trim()) continue;
     if (task.frequence === 'quotidien') {
       for (let i = 0; i <= ROUTINE_HORIZON_DAYS; i += 1) {
         const iso = addDaysIso(todayIso, i);

@@ -82,7 +82,7 @@ public class AlarmClockReceiver extends BroadcastReceiver {
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setSound(alarmSound)
                 .setVibrate(new long[]{0, 400, 200, 400, 200, 500})
@@ -128,7 +128,7 @@ public class AlarmClockReceiver extends BroadcastReceiver {
         channel.enableVibration(true);
         channel.setVibrationPattern(new long[]{0, 400, 200, 400, 200, 500});
         channel.enableLights(true);
-        channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+        channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PRIVATE);
         channel.setBypassDnd(true);
         if (alarmSound != null) {
             channel.setSound(alarmSound, audioAttributes);
@@ -143,13 +143,11 @@ public class AlarmClockReceiver extends BroadcastReceiver {
             String raw = prefs.getString(PREFS_KEY_ALARMS, "[]");
             JSONArray arr = new JSONArray(raw);
             JSONArray kept = new JSONArray();
-            long now = System.currentTimeMillis();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.optJSONObject(i);
                 if (obj == null) continue;
                 int id = obj.optInt("id", -1);
-                long triggerAtMs = obj.optLong("triggerAtMs", 0L);
-                if (id != firedId && triggerAtMs > now) {
+                if (id != firedId) {
                     kept.put(obj);
                 }
             }

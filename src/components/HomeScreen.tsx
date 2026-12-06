@@ -422,7 +422,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <p className="mt-0.5 text-xs text-slate-500">
                     Ressenti :{' '}
                     <span className="font-bold text-[#071829]">{weather.feelsLikeC}°C</span>
-                    {weather.fromCache ? ' · cache' : ''}
+                    {' · ' + (weather.fromCache ? 'Cache du ' : 'Actualisé le ') + new Date(weather.updatedAt).toLocaleString('fr-FR')}
                   </p>
                 </div>
 
@@ -456,12 +456,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               {/* Bandeau bas plein largeur : Alerte pulvérisation / vent + pilule vitesse & direction */}
               <div
                 className={`flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-bold text-white ${
-                  weather.isHighWind ? 'bg-[#F24C00]' : 'bg-[#1B7A43]'
+                  weather.isHighWind && !weather.fromCache ? 'bg-[#F24C00]' : 'bg-[#475569]'
                 }`}
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-white" />
-                  <span className="truncate">{weather.sprayWarning}</span>
+                  <span className="whitespace-normal">{weather.fromCache ? "Données en cache — vérifier sur place" : weather.sprayWarning}</span>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5 rounded-full bg-black/25 px-2.5 py-0.5 text-[11px] font-extrabold">

@@ -10,6 +10,7 @@ import {
 import type { ExtractedTaskPayload } from '../services/aiRouter';
 import { getEndOfMonthIso, getJourSemaineFromIso } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
+import { TimeInput24h } from './TimeInput24h';
 
 interface VoiceConfirmModalProps {
   draft: ExtractedTaskPayload | null;
@@ -160,28 +161,12 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
               />
             </label>
-            <label className="block space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-[#636E72]">
-                  Heure {heure ? `(${heure})` : '(optionnelle)'}
-                </span>
-                {heure && (
-                  <button
-                    type="button"
-                    onClick={() => setHeure('')}
-                    className="text-[11px] font-semibold text-rose-600 underline"
-                  >
-                    Effacer
-                  </button>
-                )}
-              </div>
-              <input
-                type="time"
-                value={heure}
-                onChange={(e) => setHeure(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
-              />
-            </label>
+            <div className="space-y-1">
+              <span className="block text-xs font-bold text-[#636E72]">
+                Heure {heure ? `(${heure} · 24h)` : '(optionnelle · 24h)'}
+              </span>
+              <TimeInput24h value={heure} onChange={setHeure} />
+            </div>
           </div>
 
           <div
@@ -204,6 +189,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
                 onChange={(e) => setLieuWilaya(e.target.value)}
                 className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm"
               >
+                <option value="">— Aucune wilaya —</option>
                 {wilayas.map((w) => (
                   <option key={w.id} value={w.nom}>
                     {w.code_wilaya} · {w.nom}

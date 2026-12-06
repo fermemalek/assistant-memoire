@@ -68,7 +68,8 @@ export interface FetchWeatherOptions {
 
 const WEATHER_CACHE_KEY = 'assistant_memoire_weather_cache_v3';
 const LEGACY_WEATHER_CACHE_KEY = 'assistant_memoire_weather_cache_v2';
-const LAST_GPS_POS_KEY = 'assistant_memoire_last_gps_pos_v1';
+const LAST_GPS_POS_KEY = 'assistant_memoire_last_gps_pos_v2';
+const LEGACY_LAST_GPS_POS_KEY = 'assistant_memoire_last_gps_pos_v1';
 
 export const WEATHER_FETCH_TIMEOUT_MS = 4500;
 /** Seuil configurable indicatif de fraîcheur (2 heures). Ne constitue pas une garantie agricole. */
@@ -351,6 +352,8 @@ export function saveLastKnownGpsPosition(pos: LastKnownGpsPosition): void {
 
 export function loadLastKnownGpsPosition(): LastKnownGpsPosition | null {
   try {
+    // Purge l'ancienne clé v1 (pouvant contenir un ancien défaut Alger d'avant v2)
+    localStorage.removeItem(LEGACY_LAST_GPS_POS_KEY);
     const raw = localStorage.getItem(LAST_GPS_POS_KEY);
     if (!raw) return null;
     const obj = JSON.parse(raw) as Partial<LastKnownGpsPosition>;

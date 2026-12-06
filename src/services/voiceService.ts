@@ -1,12 +1,29 @@
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import { dbService } from '../db/storage';
+import { NativeSpeech, type SpeechLocale } from '../plugins/nativeSpeech';
 import { routeToAI, type ExtractedTaskPayload } from './aiRouter';
 import type { FileAudio, Tache } from '../types/models';
+
+export type VoiceCaptureMode = 'dictation' | 'audio_memo';
+export type VoiceEngineUsed = 'native_speech' | 'web_speech' | 'audio_only';
+
+export interface VoiceStartResult {
+  started: boolean;
+  hasHardwareMic: boolean;
+  engine: VoiceEngineUsed;
+  errorCode?: string;
+  errorMessage?: string;
+}
 
 export interface VoiceStopResult {
   audioEntry: FileAudio | null;
   extracted: ExtractedTaskPayload | null;
   queuedOffline: boolean;
+  transcript?: string;
+  engine: VoiceEngineUsed;
+  errorCode?: string;
+  errorMessage?: string;
 }
 
 interface SpeechRecognitionAlternativeLike {
@@ -18,12 +35,16 @@ interface SpeechRecognitionResultLike {
 interface SpeechRecognitionEventLike {
   results: ArrayLike<SpeechRecognitionResultLike>;
 }
+interface SpeechRecognitionErrorEventLike {
+  error?: string;
+}
 interface SpeechRecognitionLike {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
   start: () => void;
   stop: () => void;
 }
@@ -84,80 +105,188 @@ class VoiceService {
   private mediaStream: MediaStream | null = null;
   private audioChunks: Blob[] = [];
   private recognition: SpeechRecognitionLike | null = null;
+  private webSpeechError: string | null = null;
   private liveTranscript = '';
   private startTimestamp = 0;
   private isRecording = false;
+  private activeEngine: VoiceEngineUsed = 'audio_only';
+  private partialListener: PluginListenerHandle | null = null;
   private networkUnsubscribe: (() => Promise<void>) | null = null;
 
-  async startRecording(): Promise<{ hasHardwareMic: boolean }> {
-    if (this.isRecording) return { hasHardwareMic: Boolean(this.mediaRecorder) };
+  private async cleanupNativeListeners(): Promise<void> {
+    if (this.partialListener) {
+      try {
+        await this.partialListener.remove();
+      } catch {
+        // Ignore
+      }
+      this.partialListener = null;
+    }
+  }
+
+  private async startMediaRecorder(): Promise<boolean> {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      return false;
+    }
+
+    try {
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+
+      this.mediaRecorder = mimeType
+        ? new MediaRecorder(this.mediaStream, { mimeType })
+        : new MediaRecorder(this.mediaStream);
+
+      this.mediaRecorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) {
+          this.audioChunks.push(ev.data);
+        }
+      };
+      this.mediaRecorder.start(250);
+      return true;
+    } catch {
+      this.mediaRecorder = null;
+      this.mediaStream = null;
+      return false;
+    }
+  }
+
+  async checkNativeSpeechAvailability(): Promise<{
+    available: boolean;
+    permissionGranted: boolean;
+  }> {
+    if (!Capacitor.isNativePlatform()) {
+      return {
+        available: Boolean(getSpeechRecognitionCtor()),
+        permissionGranted: true,
+      };
+    }
+    try {
+      return await NativeSpeech.isAvailable();
+    } catch {
+      return { available: false, permissionGranted: false };
+    }
+  }
+
+  async startRecording(options?: {
+    locale?: SpeechLocale;
+    mode?: VoiceCaptureMode;
+    onPartialTranscript?: (text: string) => void;
+  }): Promise<VoiceStartResult> {
+    if (this.isRecording) {
+      return {
+        started: true,
+        hasHardwareMic: Boolean(this.mediaRecorder) || this.activeEngine === 'native_speech',
+        engine: this.activeEngine,
+      };
+    }
+
+    const locale: SpeechLocale = options?.locale ?? 'fr-FR';
+    const mode: VoiceCaptureMode = options?.mode ?? 'dictation';
 
     this.audioChunks = [];
     this.liveTranscript = '';
+    this.webSpeechError = null;
     this.startTimestamp = Date.now();
     this.isRecording = true;
+    await this.cleanupNativeListeners();
 
-    let hasHardwareMic = false;
-
-    // 1. Capture audio réelle via MediaRecorder (repli propre si micro absent sur PC)
-    if (
-      typeof navigator !== 'undefined' &&
-      navigator.mediaDevices &&
-      typeof navigator.mediaDevices.getUserMedia === 'function' &&
-      typeof MediaRecorder !== 'undefined'
-    ) {
+    // 1. Sur Android natif : utiliser SpeechRecognizer natif SEUL (zéro conflit micro avec MediaRecorder)
+    if (Capacitor.isNativePlatform() && mode === 'dictation') {
       try {
-        this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : MediaRecorder.isTypeSupported('audio/webm')
-            ? 'audio/webm'
-            : '';
-
-        this.mediaRecorder = mimeType
-          ? new MediaRecorder(this.mediaStream, { mimeType })
-          : new MediaRecorder(this.mediaStream);
-
-        this.mediaRecorder.ondataavailable = (ev: BlobEvent) => {
-          if (ev.data && ev.data.size > 0) {
-            this.audioChunks.push(ev.data);
+        const online = await this.isNetworkConnected();
+        this.partialListener = await NativeSpeech.addListener('partialResult', (ev) => {
+          if (ev.text?.trim()) {
+            this.liveTranscript = ev.text.trim();
+            options?.onPartialTranscript?.(this.liveTranscript);
           }
+        });
+
+        const startRes = await NativeSpeech.startListening({
+          locale,
+          preferOffline: !online,
+        });
+
+        if (startRes.started) {
+          this.activeEngine = 'native_speech';
+          return {
+            started: true,
+            hasHardwareMic: true,
+            engine: 'native_speech',
+          };
+        }
+
+        // Si le moteur vocal natif est indisponible ou refusé, bascule propre vers mémo audio durable
+        await this.cleanupNativeListeners();
+        const hasMic = await this.startMediaRecorder();
+        this.activeEngine = 'audio_only';
+        if (!hasMic) {
+          this.isRecording = false;
+        }
+        return {
+          started: hasMic,
+          hasHardwareMic: hasMic,
+          engine: 'audio_only',
+          errorCode: startRes.errorCode,
+          errorMessage: startRes.errorMessage,
         };
-        this.mediaRecorder.start(250);
-        hasHardwareMic = true;
       } catch {
-        // Pas de micro ou permission refusée : repli propre sans bloquer l'app
-        this.mediaRecorder = null;
-        this.mediaStream = null;
+        await this.cleanupNativeListeners();
       }
     }
 
-    // 2. Reconnaissance vocale parallèle si disponible (fr-FR / darja latin)
-    const SpeechCtor = getSpeechRecognitionCtor();
-    if (SpeechCtor) {
-      try {
-        this.recognition = new SpeechCtor();
-        this.recognition.lang = 'fr-FR';
-        this.recognition.continuous = true;
-        this.recognition.interimResults = true;
-        this.recognition.onresult = (ev: SpeechRecognitionEventLike) => {
-          const parts: string[] = [];
-          for (let i = 0; i < ev.results.length; i += 1) {
-            const item = ev.results[i]?.[0]?.transcript;
-            if (item) parts.push(item.trim());
-          }
-          this.liveTranscript = parts.join(' ').trim();
-        };
-        this.recognition.onerror = () => {
-          // Ignore silently
-        };
-        this.recognition.start();
-      } catch {
-        this.recognition = null;
+    // 2. Mode mémo audio pur (Android ou PC) ou mode PWA PC (MediaRecorder + Web SpeechRecognition)
+    const hasHardwareMic = await this.startMediaRecorder();
+
+    if (!Capacitor.isNativePlatform() && mode === 'dictation') {
+      const SpeechCtor = getSpeechRecognitionCtor();
+      if (SpeechCtor) {
+        try {
+          this.recognition = new SpeechCtor();
+          this.recognition.lang = locale;
+          this.recognition.continuous = true;
+          this.recognition.interimResults = true;
+          this.recognition.onresult = (ev: SpeechRecognitionEventLike) => {
+            const parts: string[] = [];
+            for (let i = 0; i < ev.results.length; i += 1) {
+              const item = ev.results[i]?.[0]?.transcript;
+              if (item) parts.push(item.trim());
+            }
+            this.liveTranscript = parts.join(' ').trim();
+            if (this.liveTranscript) {
+              options?.onPartialTranscript?.(this.liveTranscript);
+            }
+          };
+          this.recognition.onerror = (ev: SpeechRecognitionErrorEventLike) => {
+            this.webSpeechError = ev?.error || 'speech_error';
+          };
+          this.recognition.start();
+          this.activeEngine = 'web_speech';
+          return { started: true, hasHardwareMic, engine: 'web_speech' };
+        } catch {
+          this.recognition = null;
+        }
       }
     }
 
-    return { hasHardwareMic };
+    this.activeEngine = 'audio_only';
+    if (!hasHardwareMic) {
+      this.isRecording = false;
+    }
+    return {
+      started: hasHardwareMic,
+      hasHardwareMic,
+      engine: 'audio_only',
+    };
   }
 
   async stopRecording(
@@ -166,17 +295,55 @@ class VoiceService {
     targetDateIso?: string,
   ): Promise<VoiceStopResult> {
     const durationMs = Math.max(600, Date.now() - this.startTimestamp);
+    const usedEngine = this.activeEngine;
     this.isRecording = false;
 
-    if (this.recognition) {
+    let nativeTranscript = '';
+    let errorCode: string | undefined;
+    let errorMessage: string | undefined;
+
+    // 1. Attente propre du résultat final natif Android
+    if (usedEngine === 'native_speech' && Capacitor.isNativePlatform()) {
       try {
-        this.recognition.stop();
+        const stopRes = await NativeSpeech.stopListening();
+        nativeTranscript = (stopRes.transcript || '').trim();
+        errorCode = stopRes.errorCode;
+        errorMessage = stopRes.errorMessage;
       } catch {
-        // Ignore
+        errorCode = 'STOP_FAILED';
+        errorMessage = 'Erreur lors de la finalisation de la reconnaissance vocale.';
+      } finally {
+        await this.cleanupNativeListeners();
       }
-      this.recognition = null;
     }
 
+    // 2. Attente propre du résultat final Web SpeechRecognition (PC / PWA)
+    if (this.recognition) {
+      const rec = this.recognition;
+      this.recognition = null;
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(done, 1500);
+        rec.onend = done;
+        try {
+          rec.stop();
+        } catch {
+          done();
+        }
+      });
+      if (this.webSpeechError && !this.liveTranscript.trim()) {
+        errorCode = this.webSpeechError;
+        errorMessage = `Reconnaissance vocale navigateur : ${this.webSpeechError}.`;
+      }
+    }
+
+    // 3. Finalisation MediaRecorder si actif (PC ou mode mémo audio durable)
     let base64Audio: string | null = null;
     let mimeType = 'audio/webm';
 
@@ -210,51 +377,70 @@ class VoiceService {
     }
     this.mediaRecorder = null;
 
-    // Son de confirmation discret
     playConfirmTone();
 
-    const rawTranscript = (manualFallbackText?.trim() || this.liveTranscript.trim()).trim();
+    const rawTranscript = (
+      manualFallbackText?.trim() ||
+      nativeTranscript ||
+      this.liveTranscript.trim()
+    ).trim();
     const hasValidTranscript = rawTranscript.length > 0;
     const online = await this.isNetworkConnected();
 
-    const audioEntry: FileAudio = {
-      id: `aud-${Date.now()}`,
-      tache_id: null,
-      chemin_fichier: `offline_notes/note_${Date.now()}.webm`,
-      donnees_base64: base64Audio,
-      mime_type: mimeType,
-      transcription: hasValidTranscript ? rawTranscript : null,
-      duree_ms: durationMs,
-      statut: 'en_attente',
-      cree_le: new Date().toISOString(),
-    };
+    // Conserve durablement l'audio original s'il existe, ou une trace jusqu'à validation explicite
+    let audioEntry: FileAudio | null = null;
+    if (base64Audio || hasValidTranscript) {
+      audioEntry = {
+        id: `aud-${Date.now()}`,
+        tache_id: null,
+        chemin_fichier: `offline_notes/note_${Date.now()}.webm`,
+        donnees_base64: base64Audio,
+        mime_type: mimeType,
+        transcription: hasValidTranscript ? rawTranscript : null,
+        duree_ms: durationMs,
+        statut: 'en_attente',
+        cree_le: new Date().toISOString(),
+      };
+      await dbService.addFileAudio(audioEntry);
+    }
 
-    // Sauvegarde de sécurité avant tentative d'analyse
-    await dbService.addFileAudio(audioEntry);
-
-    // Hors-ligne strict ou échec de transcription : on conserve l'audio brut dans file_audio
+    // Jamais de transcription inventée : si aucune transcription, on renvoie le diagnostic + audio conservé
     if (!hasValidTranscript) {
       return {
         audioEntry,
         extracted: null,
-        queuedOffline: true,
+        queuedOffline: Boolean(audioEntry),
+        engine: usedEngine,
+        errorCode: errorCode ?? 'EMPTY_TRANSCRIPT',
+        errorMessage:
+          errorMessage ??
+          (base64Audio
+            ? 'Mémo audio conservé — aucune transcription automatique.'
+            : 'Aucune parole reconnue. Essayez de parler plus près ou utilisez le mémo audio.'),
       };
     }
 
     try {
       const extracted = await routeToAI(rawTranscript, currentCity, online, targetDateIso);
-      // Conserver le mémo jusqu'à la validation explicite dans App.tsx.
       return {
         audioEntry,
         extracted,
         queuedOffline: false,
+        transcript: rawTranscript,
+        engine: usedEngine,
       };
     } catch {
-      await dbService.updateFileAudioStatut(audioEntry.id, 'erreur');
+      if (audioEntry) {
+        await dbService.updateFileAudioStatut(audioEntry.id, 'erreur');
+      }
       return {
-        audioEntry: { ...audioEntry, statut: 'erreur' },
+        audioEntry: audioEntry ? { ...audioEntry, statut: 'erreur' } : null,
         extracted: null,
-        queuedOffline: true,
+        queuedOffline: Boolean(audioEntry),
+        transcript: rawTranscript,
+        engine: usedEngine,
+        errorCode: 'ANALYSIS_FAILED',
+        errorMessage: 'Transcription reçue mais analyse impossible — mémo conservé.',
       };
     }
   }
@@ -269,7 +455,7 @@ class VoiceService {
   }
 
   /**
-   * Traite automatiquement la file d'attente vocale hors-ligne dès le retour du réseau.
+   * Traite la file d'attente vocale hors-ligne (uniquement les entrées déjà transcrites).
    */
   async processOfflineQueue(
     fallbackCity: string,
@@ -303,7 +489,6 @@ class VoiceService {
           validations_dates: [],
         };
         await dbService.addTache(newTask);
-        // Supprime automatiquement l'audio brut une fois converti avec succès
         await dbService.deleteFileAudio(item.id);
         onTaskCreated(newTask);
         processedCount += 1;
@@ -315,9 +500,6 @@ class VoiceService {
     return processedCount;
   }
 
-  /**
-   * Écoute le retour d'une connexion stable via @capacitor/network.
-   */
   async startNetworkWatcher(
     onStatusChange: (connected: boolean, connectionType: string) => void,
   ): Promise<void> {
@@ -332,7 +514,6 @@ class VoiceService {
         await handle.remove();
       };
     } catch {
-      // Fallback événements navigateur
       const onOnline = () => onStatusChange(true, 'wifi');
       const onOffline = () => onStatusChange(false, 'none');
       window.addEventListener('online', onOnline);
@@ -351,9 +532,6 @@ class VoiceService {
     }
   }
 
-  /**
-   * Rejoue un enregistrement audio local stocké en base64 dans file_audio.
-   */
   playAudioEntry(entry: FileAudio): boolean {
     if (!entry.donnees_base64) return false;
     try {

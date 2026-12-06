@@ -57,6 +57,9 @@ jobs:
       - name: Alarm reliability & privacy channel test suite
         run: node scripts/test-alarms.mjs
 
+      - name: Native voice & agenda ergonomics test suite
+        run: node scripts/test-voice-and-agenda.mjs
+
       - name: Build web bundle
         env:
           VITE_BUILD_SHA: ${{ github.sha }}

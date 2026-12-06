@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -43,7 +43,9 @@ import {
 import {
   formatFrenchFullDate,
   formatHourFromIsoTimestamp,
+  formatTime24h,
   getDaylightTintClass,
+  getTaskTemporalStatus,
   isTaskActiveOnDate,
   isTaskDoneOnDate,
   normalizeHeureForSort,
@@ -148,9 +150,60 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const [isSyncing, setIsSyncing] = useState(false);
   const [showCityPicker, setShowCityPicker] = useState(false);
+  const [clockTick, setClockTick] = useState<number>(() => Date.now());
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const today = new Date();
+  // Actualisation automatique des états temporels (En retard / À venir) calée sur la minute pile,
+  // suspendue lorsque l'app passe en arrière-plan (zéro boucle énergivore).
+  useEffect(() => {
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let alignTimeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimers = () => {
+      if (alignTimeoutId) {
+        clearTimeout(alignTimeoutId);
+        alignTimeoutId = null;
+      }
+      if (intervalId) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const scheduleAlignedMinuteTick = () => {
+      clearTimers();
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const msUntilNextMinute = 60_000 - (Date.now() % 60_000) + 250;
+      alignTimeoutId = setTimeout(() => {
+        setClockTick(Date.now());
+        intervalId = setInterval(() => {
+          setClockTick(Date.now());
+        }, 60_000);
+      }, msUntilNextMinute);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        setClockTick(Date.now());
+        scheduleAlignedMinuteTick();
+      } else {
+        clearTimers();
+      }
+    };
+
+    scheduleAlignedMinuteTick();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    return () => {
+      clearTimers();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
+  }, []);
+
+  const today = useMemo(() => new Date(clockTick), [clockTick]);
   const todayIso = toIsoDate(today);
   const tintClass = getDaylightTintClass();
 
@@ -165,8 +218,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const progressPercent = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
 
   const { overdueTasks, nextTask } = useMemo(() => {
-    return partitionTodayTasks(todayTasks, todayIso, new Date());
-  }, [todayTasks, todayIso]);
+    return partitionTodayTasks(todayTasks, todayIso, today);
+  }, [todayTasks, todayIso, today]);
 
   const startHeaderLongPress = () => {
     clearHeaderLongPress();
@@ -291,15 +344,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-white/75 px-3 py-1.5 text-[11px] text-slate-600 border border-slate-200/60">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                locationState.source === 'gps'
+              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${locationState.source === 'gps'
                   ? 'bg-emerald-100 text-emerald-800'
                   : locationState.source === 'last_known'
                     ? 'bg-amber-100 text-amber-800'
                     : locationState.source === 'manual'
                       ? 'bg-sky-100 text-sky-800'
                       : 'bg-slate-200 text-slate-700'
-              }`}
+                }`}
             >
               {locationSourceLabel}
             </span>
@@ -356,8 +408,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       setShowCityPicker(false);
                     }}
                     className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-semibold ${active
-                        ? 'bg-[#0F2537] text-white'
-                        : 'bg-[#F7F7F5] text-[#2D3436] hover:bg-gray-200/70'
+                      ? 'bg-[#0F2537] text-white'
+                      : 'bg-[#F7F7F5] text-[#2D3436] hover:bg-gray-200/70'
                       }`}
                   >
                     <span className="truncate">
@@ -647,7 +699,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </span>
                 {nextTask.heure && (
                   <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-xs">
-                    {nextTask.heure}
+                    {formatTime24h(nextTask.heure) || nextTask.heure}
                   </span>
                 )}
               </div>
@@ -736,11 +788,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <div className="space-y-3">
               {todayTasks.map((task) => {
                 const completed = isTaskDoneOnDate(task, todayIso);
+                const temporalStatus = getTaskTemporalStatus(task, todayIso, today);
+                const formatted24h = formatTime24h(task.heure);
+                const statusBadge =
+                  temporalStatus === 'done'
+                    ? { label: 'Accomplie', cls: 'bg-emerald-100 text-emerald-800' }
+                    : temporalStatus === 'overdue'
+                      ? { label: 'En retard', cls: 'bg-rose-100 text-rose-800' }
+                      : temporalStatus === 'upcoming'
+                        ? { label: 'À venir', cls: 'bg-sky-100 text-sky-800' }
+                        : { label: 'Sans horaire', cls: 'bg-slate-100 text-slate-600' };
                 return (
                   <div
                     key={task.id}
                     className={`flex items-center justify-between rounded-2xl border p-4 shadow-sm transition ${completed
-                        ? 'border-emerald-200 bg-emerald-50/30'
+                      ? 'border-emerald-200 bg-emerald-50/30'
+                      : temporalStatus === 'overdue'
+                        ? 'border-rose-200 bg-rose-50/40'
                         : 'border-gray-100 bg-white'
                       }`}
                   >
@@ -755,8 +819,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         type="button"
                         aria-label={completed ? 'Décocher la tâche' : 'Cocher la tâche'}
                         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition ${completed
-                            ? 'bg-emerald-600 text-white'
-                            : 'border-2 border-gray-300 bg-white'
+                          ? 'bg-emerald-600 text-white'
+                          : 'border-2 border-gray-300 bg-white'
                           }`}
                       >
                         {completed && <CheckCircle2 className="h-4 w-4" />}
@@ -770,6 +834,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           {task.titre}
                         </h4>
                         <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-400">
+                          <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${statusBadge.cls}`}>
+                            {statusBadge.label}
+                          </span>
                           {task.frequence === 'quotidien' && (
                             <span className="inline-flex items-center gap-0.5 rounded-full bg-[#0F2537]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#0F2537]">
                               <Repeat className="h-2.5 w-2.5" />
@@ -785,9 +852,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </div>
 
                     <div className="ml-2 flex shrink-0 items-center gap-1.5">
-                      {task.heure && (
+                      {formatted24h && (
                         <span className="rounded-xl border border-gray-100 bg-gray-50 px-2.5 py-1 font-mono text-xs font-bold text-gray-600">
-                          {task.heure}
+                          {formatted24h}
                         </span>
                       )}
                       <button
@@ -998,8 +1065,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onToggleRestMode();
             }}
             className={`rounded-xl px-4 py-2.5 text-xs font-semibold tracking-wide text-white transition active:translate-y-0.5 active:shadow-none ${isRestMode
-                ? 'bg-emerald-700 shadow-[0_3px_0_0_#14532d]'
-                : 'bg-gray-600 shadow-[0_3px_0_0_#374151] hover:bg-gray-700'
+              ? 'bg-emerald-700 shadow-[0_3px_0_0_#14532d]'
+              : 'bg-gray-600 shadow-[0_3px_0_0_#374151] hover:bg-gray-700'
               }`}
           >
             {isRestMode ? 'Repos actif' : 'Repos'}

@@ -9,6 +9,7 @@ import {
 } from '../types/models';
 import { getEndOfMonthIso, getJourSemaineFromIso } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
+import { TimeInput24h } from './TimeInput24h';
 
 interface TaskEditModalProps {
   task: Tache | null;
@@ -28,7 +29,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const [titre, setTitre] = useState('');
   const [date, setDate] = useState('');
   const [heure, setHeure] = useState('');
-  const [lieuWilaya, setLieuWilaya] = useState('Alger');
+  const [lieuWilaya, setLieuWilaya] = useState('');
   const [lieuPersonnalise, setLieuPersonnalise] = useState('');
   const [activite, setActivite] = useState<ActiviteType>('Tache');
   const [montant, setMontant] = useState('');
@@ -41,7 +42,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
     setTitre(task.titre);
     setDate(task.date);
     setHeure(task.heure ? task.heure.replace('h', ':') : '');
-    setLieuWilaya(task.lieu_wilaya || 'Alger');
+    setLieuWilaya(task.lieu_wilaya || '');
     setLieuPersonnalise(task.lieu_personnalise || '');
     setActivite(task.activite);
     setMontant(task.montant_dzd ? String(task.montant_dzd) : '');
@@ -132,15 +133,10 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
               />
             </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-bold text-[#636E72]">Heure</span>
-              <input
-                type="time"
-                value={heure}
-                onChange={(e) => setHeure(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-              />
-            </label>
+            <div className="space-y-1">
+              <span className="block text-xs font-bold text-[#636E72]">Heure (optionnelle · 24h)</span>
+              <TimeInput24h value={heure} onChange={setHeure} />
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -151,6 +147,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 onChange={(e) => setLieuWilaya(e.target.value)}
                 className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm"
               >
+                <option value="">— Aucune wilaya —</option>
                 {wilayas.map((w) => (
                   <option key={w.id} value={w.nom}>
                     {w.code_wilaya} · {w.nom}

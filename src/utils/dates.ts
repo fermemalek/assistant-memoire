@@ -128,6 +128,30 @@ export function isTaskDoneOnDate(tache: Tache, isoDate: string): boolean {
   return tache.statut === 'fait';
 }
 
+/** Formate strictement une heure valide en 24h ('HH:MM'), ou retourne '' si absente/invalide. */
+export function formatTime24h(heure?: string): string {
+  const mins = parseExplicitTimeMinutes(heure);
+  if (mins === null) return '';
+  const hh = String(Math.floor(mins / 60)).padStart(2, '0');
+  const mm = String(mins % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export type TaskTemporalStatus = 'done' | 'overdue' | 'upcoming' | 'untimed';
+
+/** Détermine l'état temporel individuel d'une tâche pour la date du jour. */
+export function getTaskTemporalStatus(
+  task: Tache,
+  todayIso: string,
+  nowDate: Date = new Date(),
+): TaskTemporalStatus {
+  if (isTaskDoneOnDate(task, todayIso)) return 'done';
+  const mins = parseExplicitTimeMinutes(task.heure);
+  if (mins === null) return 'untimed';
+  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  return mins < nowMinutes ? 'overdue' : 'upcoming';
+}
+
 /** Retourne les minutes depuis minuit pour une heure explicite valide ('08:25', '13h', '7h30'), ou null si sans horaire. */
 export function parseExplicitTimeMinutes(heure?: string): number | null {
   if (!heure || !heure.trim()) return null;

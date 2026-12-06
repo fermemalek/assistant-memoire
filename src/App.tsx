@@ -11,7 +11,8 @@ import { RemarquesScreen } from './components/RemarquesScreen';
 import { TaskEditModal } from './components/TaskEditModal';
 import { VoiceConfirmModal } from './components/VoiceConfirmModal';
 import { routeToAI, type ExtractedTaskPayload } from './services/aiRouter';
-import { voiceService } from './services/voiceService';
+import { voiceService, type VoiceCaptureMode } from './services/voiceService';
+import type { SpeechLocale } from './plugins/nativeSpeech';
 import { geoRadarService, type GeoAlertEvent } from './services/geoRadarService';
 import {
   requestBatteryExemptionOnFirstBoot,
@@ -114,6 +115,8 @@ export const App: React.FC = () => {
 
   // Modales & retours visuels
   const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [partialTranscript, setPartialTranscript] = useState<string>('');
+  const [voiceDiagnostic, setVoiceDiagnostic] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [flashTask, setFlashTask] = useState<ExtractedTaskPayload | null>(null);
   const [geoAlert, setGeoAlert] = useState<GeoAlertEvent | null>(null);
@@ -554,24 +557,45 @@ export const App: React.FC = () => {
   };
 
   // Actions vocales & création
-  const handleStartVoice = async () => {
-    await voiceService.startRecording();
+  const handleStartVoice = async (options: { locale: SpeechLocale; mode: VoiceCaptureMode }) => {
+    setPartialTranscript('');
+    setVoiceDiagnostic(null);
+    const startRes = await voiceService.startRecording({
+      locale: options.locale,
+      mode: options.mode,
+      onPartialTranscript: (text) => setPartialTranscript(text),
+    });
+    if (!startRes.started) {
+      setIsRecording(false);
+      const msg = startRes.errorMessage || 'Microphone ou moteur vocal indisponible.';
+      setVoiceDiagnostic(msg);
+      showToast(msg, 4000);
+      return;
+    }
+    if (startRes.errorMessage) {
+      setVoiceDiagnostic(startRes.errorMessage);
+    }
     setIsRecording(true);
   };
 
   const handleStopVoiceAndSave = async (targetDateIso: string) => {
     setIsRecording(false);
+    setPartialTranscript('');
     const result = await voiceService.stopRecording(currentCity, undefined, targetDateIso);
 
     if (result.audioEntry) {
       setAudioQueue((prev) => [result.audioEntry!, ...prev]);
     }
     if (result.queuedOffline || !result.extracted) {
-      showToast('Audio conservé (hors-ligne ou transcription impossible)');
+      const diag =
+        result.errorMessage || 'Audio conservé (hors-ligne ou transcription impossible)';
+      setVoiceDiagnostic(diag);
+      showToast(diag, 4500);
       return;
     }
 
-    // Montre la tâche extraite à l'utilisateur pour validation avant programmation
+    setVoiceDiagnostic(null);
+    // Montre automatiquement la tâche extraite pour validation explicite avant programmation
     setPendingVoiceDraft({ draft: result.extracted, sourceAudioId: result.audioEntry?.id });
   };
 
@@ -793,7 +817,12 @@ export const App: React.FC = () => {
         targetDateIso={createModalDateIso ?? todayIso}
         currentCity={currentCity}
         isRecording={isRecording}
-        onClose={() => setCreateModalDateIso(null)}
+        partialTranscript={partialTranscript}
+        voiceDiagnostic={voiceDiagnostic}
+        onClose={() => {
+          setCreateModalDateIso(null);
+          setPartialTranscript('');
+        }}
         onStartVoice={handleStartVoice}
         onStopVoiceAndSave={handleStopVoiceAndSave}
         onCreateFromText={handleCreateFromText}

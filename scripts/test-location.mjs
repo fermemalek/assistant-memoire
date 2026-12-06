@@ -103,9 +103,9 @@ await runTest('4. Persistance LastKnownGpsPosition avec précision et rétrocomp
   assert.equal(loaded.accuracyMeters, 15);
   assert.equal(loaded.recordedAt, nowIso);
 
-  // Ancien format sans accuracyMeters doit rester 100 % compatible
+  // Ancien format sans accuracyMeters sur la clé v2 doit rester 100 % compatible
   localStorage.setItem(
-    'assistant_memoire_last_gps_pos_v1',
+    'assistant_memoire_last_gps_pos_v2',
     JSON.stringify({
       city: 'Djelfa',
       latitude: 34.6728,
@@ -117,6 +117,23 @@ await runTest('4. Persistance LastKnownGpsPosition avec précision et rétrocomp
   assert.ok(legacy);
   assert.equal(legacy.city, 'Djelfa');
   assert.equal(legacy.accuracyMeters, null);
+
+  // Ancienne clé v1 contenant un faux Alger d'avant v2 doit être purgée
+  store.clear();
+  localStorage.setItem(
+    'assistant_memoire_last_gps_pos_v1',
+    JSON.stringify({
+      city: 'Alger',
+      latitude: 36.7538,
+      longitude: 3.0588,
+      recordedAt: nowIso,
+    }),
+  );
+  assert.equal(weatherMod.loadLastKnownGpsPosition(), null);
+  assert.equal(localStorage.getItem('assistant_memoire_last_gps_pos_v1'), null);
+
+  const editModal = fs.readFileSync(path.join(rootDir, 'src/components/TaskEditModal.tsx'), 'utf8');
+  assert.equal(editModal.includes("useState('Alger')"), false, 'TaskEditModal ne doit plus avoir de défaut Alger');
 });
 
 await runTest('5. Formatage compact de ancienneté de position (formatLocationAge)', () => {

@@ -128,6 +128,55 @@ export function isTaskDoneOnDate(tache: Tache, isoDate: string): boolean {
   return tache.statut === 'fait';
 }
 
+/** Retourne les minutes depuis minuit pour une heure explicite valide ('08:25', '13h', '7h30'), ou null si sans horaire. */
+export function parseExplicitTimeMinutes(heure?: string): number | null {
+  if (!heure || !heure.trim()) return null;
+  const match = heure.trim().match(/^(\d{1,2})\s*[h:]\s*(\d{0,2})$/i);
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = match[2] ? Number(match[2]) : 0;
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return hh * 60 + mm;
+}
+
+/**
+ * Sépare les tâches non accomplies d'aujourd'hui en :
+ * - overdueTasks : rappels horaires dont l'heure est strictement dépassée
+ * - upcomingTasks : rappels horaires à venir (>= heure actuelle) puis tâches sans horaire
+ * Garantit qu'un rappel dépassé n'est jamais présenté comme « Prochain rappel ».
+ */
+export function partitionTodayTasks(
+  todayTasks: Tache[],
+  todayIso: string,
+  nowDate: Date = new Date(),
+): {
+  overdueTasks: Tache[];
+  nextTask: Tache | null;
+} {
+  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const pending = todayTasks.filter((t) => !isTaskDoneOnDate(t, todayIso));
+
+  const overdueTasks: Tache[] = [];
+  const upcomingTimed: Tache[] = [];
+  const untimed: Tache[] = [];
+
+  for (const task of pending) {
+    const mins = parseExplicitTimeMinutes(task.heure);
+    if (mins === null) {
+      untimed.push(task);
+    } else if (mins < nowMinutes) {
+      overdueTasks.push(task);
+    } else {
+      upcomingTimed.push(task);
+    }
+  }
+
+  const nextTask = upcomingTimed[0] ?? untimed[0] ?? null;
+  return { overdueTasks, nextTask };
+}
+
 /** Normalise une heure ('7h', '07h30', '7:00') en 'HH:MM' pour tri fiable. */
 export function normalizeHeureForSort(heure?: string): string {
   if (!heure) return '99:99';

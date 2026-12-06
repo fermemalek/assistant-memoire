@@ -70,23 +70,61 @@ function detectFrequence(text: string): FrequenceTache {
   return 'ponctuel';
 }
 
-function detectHeure(text: string): string | undefined {
-  // Ex: "à 7h", "7h30", "07:00", "18h15", "الساعة 7"
-  const hMatch = text.match(/(?:à|a|الساعة|على)?\s*(\d{1,2})\s*[hH:]\s*(\d{2})?(?!\d)/);
-  if (hMatch) {
-    const hh = Number(hMatch[1]);
-    const mm = hMatch[2] ? Number(hMatch[2]) : 0;
-    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
-      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+function convertArabicDigits(input: string): string {
+  return input.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+}
+
+function formatHHMM(hh: number, mm: number): string | undefined {
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return undefined;
+  }
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+/**
+ * Détecte une heure explicite en français, arabe standard ou darja.
+ * Retourne undefined si aucune heure n'est présente (ne force JAMAIS 08:30).
+ */
+export function detectHeure(rawText: string): string | undefined {
+  const text = convertArabicDigits(rawText);
+  const norm = normalizeText(text);
+
+  // 1. Formats explicites HH:MM, HHhMM, HHh, HH heures (ex: "13h", "13h30", "13:05", "13 heures", "à 7 h 15")
+  const explicitMatch = text.match(
+    /(?:^|[\s,'(])(?:à|a|vers|pour|3la|ala|m3a|الساعة|على(?:\s+الـ?)?)?\s*(\d{1,2})\s*(?:(?::|\s*[hH]\s*|heures?\b)\s*(\d{1,2})?)(?!\d)/i,
+  );
+  if (explicitMatch) {
+    const rawMatched = explicitMatch[0];
+    // Vérifie qu'un marqueur horaire (:, h, heure) est bien présent
+    if (/[:hH]|heure/i.test(rawMatched)) {
+      const hh = Number(explicitMatch[1]);
+      const mm = explicitMatch[2] ? Number(explicitMatch[2]) : 0;
+      const formatted = formatHHMM(hh, mm);
+      if (formatted) return formatted;
     }
   }
-  const arHour = text.match(/الساعة\s*(\d{1,2})/);
-  if (arHour) {
-    const hh = Number(arHour[1]);
-    if (hh >= 0 && hh <= 23) {
-      return `${String(hh).padStart(2, '0')}:00`;
-    }
+
+  // 2. Arabe standard / Darja avec mot-clé horaire explicite : "الساعة 13", "الساعة 7 و 30", "على الـ 14", "3la 13", "m3a 9"
+  const arMatch = text.match(/(?:الساعة|على(?:\s+الـ?)?|ساعة)\s*(\d{1,2})(?:\s*(?:و|:)\s*(\d{1,2}))?/);
+  if (arMatch) {
+    const hh = Number(arMatch[1]);
+    const mm = arMatch[2] ? Number(arMatch[2]) : 0;
+    const formatted = formatHHMM(hh, mm);
+    if (formatted) return formatted;
   }
+
+  const darjaMatch = norm.match(/\b(?:3la|ala|m3a|maa|a|vers)\s+(?:el\s+|l\s+)?(\d{1,2})\b(?:\s*(?:w|et)\s*(\d{1,2}))?/);
+  if (darjaMatch) {
+    const hh = Number(darjaMatch[1]);
+    const mm = darjaMatch[2] ? Number(darjaMatch[2]) : 0;
+    const formatted = formatHHMM(hh, mm);
+    if (formatted) return formatted;
+  }
+
+  // 3. Mots horaires explicites FR/AR
+  if (/\bmidi\b/.test(norm) || /منتصف النهار/.test(text)) return '12:00';
+  if (/\bminuit\b/.test(norm) || /منتصف الليل/.test(text)) return '00:00';
+
   return undefined;
 }
 
@@ -211,11 +249,12 @@ function detectLocation(
 }
 
 function cleanSmartTitle(raw: string): string {
-  let cleaned = raw
+  let cleaned = convertArabicDigits(raw)
     .replace(/(اليوم|كل يوم|كل نهار|يوميا|يوميًا|غدوة|غدا|غداً)/g, ' ')
     .replace(/\b(chaque jour|tous les jours|tout les jours|koul youm|koul nhar)\b/gi, ' ')
-    .replace(/(?:^|\s)(?:à|a)\s*\d{1,2}\s*[hH:]\s*\d{0,2}\b/gi, ' ')
-    .replace(/\b\d{1,2}\s*[hH:]\s*\d{0,2}\b/gi, ' ')
+    .replace(/(?:^|\s)(?:à|a|vers|pour|3la|ala|m3a)\s*\d{1,2}\s*(?:[hH:]\s*\d{0,2}|heures?\b)/gi, ' ')
+    .replace(/\b\d{1,2}\s*(?:[hH:]\s*\d{0,2}|heures?\b)/gi, ' ')
+    .replace(/(?:الساعة|على(?:\s+الـ?)?)\s*\d{1,2}(?:\s*(?:و|:)\s*\d{1,2})?/g, ' ')
     .replace(
       /\b(fais[- ]moi rappeler de|fais[- ]moi penser à|rappelle[- ]moi de|rappelle[- ]moi d'|pense à|lazem|khassni)\b/gi,
       ' ',

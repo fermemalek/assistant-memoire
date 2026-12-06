@@ -27,7 +27,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
   const [titre, setTitre] = useState('');
   const [date, setDate] = useState('');
   const [heure, setHeure] = useState('');
-  const [lieuWilaya, setLieuWilaya] = useState('Alger');
+  const [lieuWilaya, setLieuWilaya] = useState('');
   const [lieuPersonnalise, setLieuPersonnalise] = useState('');
   const [activite, setActivite] = useState<ActiviteType>('Tache');
   const [montant, setMontant] = useState('');
@@ -40,7 +40,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
     setTitre(draft.titre);
     setDate(draft.date);
     setHeure(draft.heure ? draft.heure.replace('h', ':') : '');
-    setLieuWilaya(draft.lieu_wilaya || 'Alger');
+    setLieuWilaya(draft.lieu_wilaya || '');
     setLieuPersonnalise(draft.lieu_personnalise || '');
     setActivite(draft.activite);
     setMontant(draft.montant_dzd ? String(draft.montant_dzd) : '');
@@ -161,7 +161,20 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-xs font-bold text-[#636E72]">Heure</span>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#636E72]">
+                  Heure {heure ? `(${heure})` : '(optionnelle)'}
+                </span>
+                {heure && (
+                  <button
+                    type="button"
+                    onClick={() => setHeure('')}
+                    className="text-[11px] font-semibold text-rose-600 underline"
+                  >
+                    Effacer
+                  </button>
+                )}
+              </div>
               <input
                 type="time"
                 value={heure}
@@ -169,6 +182,18 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
               />
             </label>
+          </div>
+
+          <div
+            className={`rounded-xl px-3 py-2 text-xs font-semibold ${
+              heure
+                ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border border-slate-200 bg-slate-50 text-slate-600'
+            }`}
+          >
+            {heure
+              ? `Heure détectée : ${heure} — une alarme sera programmée à cet horaire.`
+              : 'Aucune heure définie — tâche sans horaire fixe (pas de 08h30 imposé).'}
           </div>
 
           <div className="grid grid-cols-2 gap-3">

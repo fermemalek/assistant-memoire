@@ -47,6 +47,7 @@ import {
   isTaskActiveOnDate,
   isTaskDoneOnDate,
   normalizeHeureForSort,
+  partitionTodayTasks,
   toIsoDate,
 } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
@@ -163,8 +164,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const totalCount = todayTasks.length;
   const progressPercent = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
 
-  const nextTask = useMemo(() => {
-    return todayTasks.find((t) => !isTaskDoneOnDate(t, todayIso)) ?? null;
+  const { overdueTasks, nextTask } = useMemo(() => {
+    return partitionTodayTasks(todayTasks, todayIso, new Date());
   }, [todayTasks, todayIso]);
 
   const startHeaderLongPress = () => {
@@ -656,12 +657,68 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 {nextTask.lieu_personnalise || nextTask.lieu_wilaya}
               </p>
             </button>
+          ) : overdueTasks.length > 0 ? (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+              Aucun autre rappel à venir aujourd’hui — {overdueTasks.length} rappel
+              {overdueTasks.length > 1 ? 's' : ''} en retard ci-dessous.
+            </div>
           ) : (
             <div className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
               Bravo ! Toutes vos tâches du jour sont accomplies.
             </div>
           )}
         </section>
+
+        {/* SECTION EN RETARD (rappels horaires dépassés non accomplis) */}
+        {overdueTasks.length > 0 && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-rose-700">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                EN RETARD ({overdueTasks.length})
+              </h3>
+            </div>
+            <div className="space-y-2">
+              {overdueTasks.map((task) => (
+                <div
+                  key={`overdue-${task.id}`}
+                  className="flex items-center justify-between rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5 shadow-sm"
+                >
+                  <div
+                    className="flex flex-1 cursor-pointer items-center gap-3 min-w-0"
+                    onClick={async () => {
+                      await triggerHaptic('medium');
+                      await onToggleTaskForToday(task.id);
+                    }}
+                  >
+                    <button
+                      type="button"
+                      aria-label="Marquer comme accompli"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 border-rose-400 bg-white"
+                    />
+                    <div className="min-w-0">
+                      <h4 className="truncate text-sm font-bold text-rose-950">{task.titre}</h4>
+                      <p className="text-xs text-rose-700">
+                        Prévu à {task.heure}
+                        {task.lieu_personnalise || task.lieu_wilaya
+                          ? ` · ${task.lieu_personnalise || task.lieu_wilaya}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onEditTask(task)}
+                    aria-label="Modifier la tâche en retard"
+                    className="ml-2 shrink-0 p-1.5 text-rose-500 hover:text-rose-800"
+                  >
+                    <Edit3 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* PROGRAMME D'AUJOURD'HUI */}
         <section>

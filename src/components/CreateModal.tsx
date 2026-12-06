@@ -139,7 +139,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
             </h2>
             <p className="text-xs font-medium text-[#636E72]">
               {mode === 'tache'
-                ? `${formatFrenchShortDate(targetDateIso)} · ${currentCity}`
+                ? `${formatFrenchShortDate(targetDateIso)} · ${currentCity || 'Position inconnue'}`
                 : 'Note libre · sans date ni heure'}
             </p>
           </div>

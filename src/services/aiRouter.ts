@@ -207,7 +207,7 @@ function detectLocation(
     return { lieu_wilaya: knownPlace.wilaya, lieu_personnalise: knownPlace.commune };
   }
 
-  return { lieu_wilaya: fallbackCity || 'Alger', lieu_personnalise: '' };
+  return { lieu_wilaya: fallbackCity.trim(), lieu_personnalise: '' };
 }
 
 function cleanSmartTitle(raw: string): string {
@@ -236,7 +236,7 @@ function cleanSmartTitle(raw: string): string {
  */
 export function analyzeLocally(
   transcript: string,
-  fallbackCity = 'Alger',
+  fallbackCity = '',
   targetDateIso?: string,
 ): ExtractedTaskPayload {
   const baseDate = targetDateIso || toIsoDate(new Date());
@@ -328,7 +328,7 @@ function sanitizeAiJson(
  */
 export async function routeToAI(
   transcript: string,
-  fallbackCity = 'Alger',
+  fallbackCity = '',
   isOnline = true,
   targetDateIso?: string,
 ): Promise<ExtractedTaskPayload> {

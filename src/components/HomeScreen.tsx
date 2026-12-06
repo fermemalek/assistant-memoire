@@ -33,7 +33,9 @@ import type { ExtractedTaskPayload } from '../services/aiRouter';
 import type { GeoAlertEvent } from '../services/geoRadarService';
 import {
   formatCompactWeatherTime,
+  formatLocationAge,
   isWeatherStale,
+  type LocationState,
   type WeatherIconKind,
   type WeatherSnapshot,
   type WeatherStatus,
@@ -52,7 +54,7 @@ import { APP_VERSION } from '../version';
 import type { WebAlarmPopup } from '../services/notificationService';
 
 interface HomeScreenProps {
-  currentCity: string;
+  locationState: LocationState;
   lieux: Lieu[];
   taches: Tache[];
   audioList: FileAudio[];
@@ -108,7 +110,7 @@ function WeatherGlyph({ icon }: { icon: WeatherIconKind }) {
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
-  currentCity,
+  locationState,
   lieux,
   taches,
   audioList,
@@ -197,6 +199,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     await onRefreshGps();
   };
 
+  const displayCity = locationState.city ?? 'Position inconnue';
+  const locationDotClass =
+    locationState.source === 'gps'
+      ? 'bg-emerald-500 animate-pulse'
+      : locationState.source === 'last_known'
+        ? 'bg-amber-400'
+        : locationState.source === 'manual'
+          ? 'bg-sky-500'
+          : 'bg-slate-400';
+  const locationSourceLabel =
+    locationState.source === 'gps'
+      ? 'GPS'
+      : locationState.source === 'last_known'
+        ? 'Dernière pos.'
+        : locationState.source === 'manual'
+          ? 'Manuel'
+          : 'Inconnue';
+  const locationAge = formatLocationAge(locationState.timestamp);
+
   const flashLocation = flashTask
     ? flashTask.lieu_personnalise || flashTask.lieu_wilaya
     : '';
@@ -257,13 +278,48 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowCityPicker((prev) => !prev)}
-              className="flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-semibold tracking-wide text-[#0F2537] shadow-sm transition active:bg-gray-100"
+              className="flex max-w-[175px] items-center gap-1.5 rounded-full bg-white px-3 py-2 text-xs font-semibold tracking-wide text-[#0F2537] shadow-sm transition active:bg-gray-100 sm:text-sm"
             >
-              <span>{currentCity}</span>
-              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+              <span className="truncate">{displayCity}</span>
+              <span className={`h-2 w-2 shrink-0 rounded-full ${locationDotClass}`} />
             </button>
           </div>
         </header>
+
+        {/* Statut transparent de la localisation : source, précision et ancienneté (compact 360px) */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-white/75 px-3 py-1.5 text-[11px] text-slate-600 border border-slate-200/60">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                locationState.source === 'gps'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : locationState.source === 'last_known'
+                    ? 'bg-amber-100 text-amber-800'
+                    : locationState.source === 'manual'
+                      ? 'bg-sky-100 text-sky-800'
+                      : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              {locationSourceLabel}
+            </span>
+            {locationState.source === 'unknown' ? (
+              <span className="truncate text-slate-500">
+                Activez le GPS ou choisissez une commune
+              </span>
+            ) : (
+              <span className="truncate text-slate-500">
+                {locationState.accuracyMeters !== null ? `±${locationState.accuracyMeters} m` : null}
+                {locationState.accuracyMeters !== null && locationAge ? ' · ' : null}
+                {locationAge || null}
+              </span>
+            )}
+          </div>
+          {isLocatingGps && (
+            <span className="shrink-0 text-[10px] font-semibold text-emerald-700">
+              Recherche GPS…
+            </span>
+          )}
+        </div>
 
         {/* Toast discret */}
         {toastMessage && (
@@ -289,7 +345,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
             <div className="grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
               {lieux.map((lieu) => {
-                const active = lieu.nom === currentCity;
+                const active = lieu.nom === locationState.city;
                 return (
                   <button
                     key={lieu.id}
@@ -523,25 +579,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             })()
           ) : weatherStatus === 'loading' ? (
             <div className="flex items-center justify-between px-4 py-4 text-xs font-medium text-slate-500">
-              <span>Chargement de la météo pour {currentCity}…</span>
+              <span>Chargement de la météo pour {displayCity}…</span>
               <RefreshCw className="h-4 w-4 animate-spin text-slate-400" />
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3 px-4 py-4">
               <div className="min-w-0">
                 <p className="text-xs font-bold text-[#0F2537]">
-                  Météo indisponible — {currentCity}
+                  Météo indisponible — {displayCity}
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-500">
-                  Hors-ligne sans cache compatible ou coordonnées inconnues.
+                  {locationState.source === 'unknown'
+                    ? 'Activez le GPS ou choisissez une commune pour afficher la météo.'
+                    : 'Hors-ligne sans cache compatible ou coordonnées inconnues.'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => void onRefreshWeather()}
+                onClick={() =>
+                  void (locationState.source === 'unknown' ? onRefreshGps() : onRefreshWeather())
+                }
                 className="shrink-0 rounded-full bg-[#0F2537] px-3 py-1.5 text-[11px] font-bold text-white active:scale-95"
               >
-                Réessayer
+                {locationState.source === 'unknown' ? 'Localiser' : 'Réessayer'}
               </button>
             </div>
           )}

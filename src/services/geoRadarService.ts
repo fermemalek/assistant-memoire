@@ -20,6 +20,71 @@ export interface GeoAlertEvent {
   simulated?: boolean;
 }
 
+export interface LocatedCityResult {
+  city: string;
+  wilaya: string;
+  lat: number;
+  lon: number;
+  accuracyMeters: number | null;
+  timestamp: string;
+  fromGps: boolean;
+}
+
+const MAX_COMMUNE_RADIUS_M = 25000;
+const MAX_WILAYA_RADIUS_M = 80000;
+const GNSS_POSITION_TIMEOUT_MS = 20000;
+const GNSS_WATCH_FALLBACK_TIMEOUT_MS = 15000;
+const MIN_AUTO_LOCATE_INTERVAL_MS = 15000;
+
+/**
+ * Résout la commune/wilaya algérienne la plus proche à partir de coordonnées GPS réelles.
+ * Ne se replie JAMAIS sur Alger si les coordonnées sont hors rayon connu.
+ */
+export function resolveCityFromCoordinates(
+  lat: number,
+  lon: number,
+): { city: string | null; wilaya: string | null; nearestKnownDistMeters: number } {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return { city: null, wilaya: null, nearestKnownDistMeters: Infinity };
+  }
+
+  let bestCommune: Lieu | null = null;
+  let bestCommuneDist = Infinity;
+  let bestWilaya: Lieu | null = null;
+  let bestWilayaDist = Infinity;
+
+  for (const lieu of LIEUX_ALGERIE) {
+    const d = haversineDistanceMeters(lat, lon, lieu.latitude, lieu.longitude);
+    if (lieu.type === 'commune' && d < bestCommuneDist) {
+      bestCommuneDist = d;
+      bestCommune = lieu;
+    } else if (lieu.type === 'wilaya' && d < bestWilayaDist) {
+      bestWilayaDist = d;
+      bestWilaya = lieu;
+    }
+  }
+
+  const nearestKnownDistMeters = Math.min(bestCommuneDist, bestWilayaDist);
+
+  if (bestCommune && bestCommuneDist <= MAX_COMMUNE_RADIUS_M) {
+    return {
+      city: bestCommune.nom,
+      wilaya: bestCommune.wilaya_parent ?? bestCommune.nom,
+      nearestKnownDistMeters,
+    };
+  }
+
+  if (bestWilaya && bestWilayaDist <= MAX_WILAYA_RADIUS_M) {
+    return {
+      city: bestWilaya.nom,
+      wilaya: bestWilaya.nom,
+      nearestKnownDistMeters,
+    };
+  }
+
+  return { city: null, wilaya: null, nearestKnownDistMeters };
+}
+
 const EARTH_RADIUS_M = 6371000;
 
 function toRad(deg: number): number {
@@ -192,81 +257,152 @@ class GeoRadarService {
   private lastAlertByCity = new Map<string, number>();
   private readonly COOLDOWN_MS = 10 * 60 * 1000; // 10 min par ville
   private lastGeocodeTs = 0;
+  private inFlightLocate: Promise<LocatedCityResult | null> | null = null;
+  private lastLocateAttemptTs = 0;
 
-  /**
-   * Appelle réellement @capacitor/geolocation (getCurrentPosition haute précision)
-   * pour détecter la commune/wilaya algérienne la plus proche (Benhar, Aïn Oussara, Djelfa, Alger…).
-   */
-  async locateCurrentCity(): Promise<{
-    city: string;
-    lat: number;
-    lon: number;
-    wilaya: string;
-    fromGps: boolean;
-  } | null> {
-    try {
-      if (Capacitor.isNativePlatform()) {
-        await Geolocation.requestPermissions();
-      }
-      const pos = await Geolocation.getCurrentPosition({
-        enableHighAccuracy: true,
-        timeout: 8000,
-        maximumAge: 15000,
-      });
-      const lat = pos.coords.latitude;
-      const lon = pos.coords.longitude;
+  private async acquirePositionViaWatch(timeoutMs: number): Promise<Position | null> {
+    return new Promise((resolve) => {
+      let settled = false;
+      let tempWatchId: string | null = null;
 
-      // Priorité aux communes de terrain (Benhar, Aïn Oussara) dans un rayon de 25 km
-      let bestCommune: Lieu | null = null;
-      let bestCommuneDist = Infinity;
-      let bestWilaya: Lieu | null = null;
-      let bestWilayaDist = Infinity;
-
-      for (const lieu of LIEUX_ALGERIE) {
-        const d = haversineDistanceMeters(lat, lon, lieu.latitude, lieu.longitude);
-        if (lieu.type === 'commune' && d < bestCommuneDist) {
-          bestCommuneDist = d;
-          bestCommune = lieu;
-        } else if (lieu.type === 'wilaya' && d < bestWilayaDist) {
-          bestWilayaDist = d;
-          bestWilaya = lieu;
+      const finish = (pos: Position | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (tempWatchId) {
+          const idToClear = tempWatchId;
+          tempWatchId = null;
+          void Geolocation.clearWatch({ id: idToClear }).catch(() => undefined);
         }
-      }
-
-      const detected =
-        bestCommune && bestCommuneDist <= 25000
-          ? bestCommune
-          : bestWilaya ?? LIEUX_ALGERIE[15];
-
-      let city = detected.nom;
-      let wilaya = detected.type === 'commune' ? (detected.wilaya_parent ?? detected.nom) : detected.nom;
-
-      // Hors du dictionnaire local (> 3 km d'un lieu connu) : géocodage inverse national (OpenStreetMap)
-      const nearestKnownDist = Math.min(bestCommuneDist, bestWilayaDist);
-      if (nearestKnownDist > 3000) {
-        const place = await reverseGeocodeCity(lat, lon);
-        if (place) {
-          city = place.commune;
-          wilaya = place.wilaya;
-        }
-      }
-
-      return {
-        city,
-        wilaya,
-        lat,
-        lon,
-        fromGps: true,
+        resolve(pos);
       };
-    } catch {
+
+      const timer = setTimeout(() => finish(null), timeoutMs);
+
+      void Geolocation.watchPosition(
+        { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 },
+        (position: Position | null) => {
+          if (position && Number.isFinite(position.coords.latitude) && Number.isFinite(position.coords.longitude)) {
+            finish(position);
+          }
+        },
+      )
+        .then((id) => {
+          if (settled) {
+            void Geolocation.clearWatch({ id }).catch(() => undefined);
+          } else {
+            tempWatchId = id;
+          }
+        })
+        .catch(() => finish(null));
+    });
+  }
+
+  private async buildLocatedResult(pos: Position): Promise<LocatedCityResult | null> {
+    const lat = pos.coords.latitude;
+    const lon = pos.coords.longitude;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
       return null;
     }
+
+    const accuracyMeters =
+      typeof pos.coords.accuracy === 'number' &&
+      Number.isFinite(pos.coords.accuracy) &&
+      pos.coords.accuracy >= 0
+        ? Math.round(pos.coords.accuracy)
+        : null;
+
+    const timestamp =
+      typeof pos.timestamp === 'number' &&
+      Number.isFinite(pos.timestamp) &&
+      pos.timestamp > 0
+        ? new Date(pos.timestamp).toISOString()
+        : new Date().toISOString();
+
+    const resolved = resolveCityFromCoordinates(lat, lon);
+    let city = resolved.city;
+    let wilaya = resolved.wilaya;
+
+    // Hors du dictionnaire local (> 3 km d'un lieu connu) : géocodage inverse optionnel (uniquement si en ligne)
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (isOnline && resolved.nearestKnownDistMeters > 3000) {
+      const place = await reverseGeocodeCity(lat, lon);
+      if (place) {
+        city = place.commune;
+        wilaya = place.wilaya;
+      }
+    }
+
+    // Ne jamais inventer « Alger » : conserver la position GPS réelle même hors dictionnaire local
+    const finalCity = city ?? 'Position GPS';
+    const finalWilaya = wilaya ?? '';
+
+    return {
+      city: finalCity,
+      wilaya: finalWilaya,
+      lat,
+      lon,
+      accuracyMeters,
+      timestamp,
+      fromGps: true,
+    };
+  }
+
+  /**
+   * Appelle @capacitor/geolocation (haute précision GNSS) avec limitation des tentatives
+   * pour préserver la batterie et repli temporaire watchPosition sur Android hors GSM.
+   */
+  async locateCurrentCity(options?: { force?: boolean }): Promise<LocatedCityResult | null> {
+    if (this.inFlightLocate) {
+      return this.inFlightLocate;
+    }
+
+    const force = Boolean(options?.force);
+    const now = Date.now();
+    if (!force && this.lastLocateAttemptTs > 0 && now - this.lastLocateAttemptTs < MIN_AUTO_LOCATE_INTERVAL_MS) {
+      return null;
+    }
+    this.lastLocateAttemptTs = now;
+
+    const task = (async (): Promise<LocatedCityResult | null> => {
+      try {
+        if (Capacitor.isNativePlatform()) {
+          await Geolocation.requestPermissions();
+        }
+
+        let pos: Position | null = null;
+        try {
+          pos = await Geolocation.getCurrentPosition({
+            enableHighAccuracy: true,
+            timeout: GNSS_POSITION_TIMEOUT_MS,
+            maximumAge: force ? 0 : 30000,
+          });
+        } catch {
+          // Sur Android sans GSM/Wi-Fi, FusedLocationProviderClient.getCurrentLocation() peut renvoyer null :
+          // tentative bornée via watchPosition (PRIORITY_HIGH_ACCURACY) puis arrêt immédiat.
+          if (Capacitor.isNativePlatform()) {
+            pos = await this.acquirePositionViaWatch(GNSS_WATCH_FALLBACK_TIMEOUT_MS);
+          }
+        }
+
+        if (!pos) return null;
+        return await this.buildLocatedResult(pos);
+      } catch {
+        return null;
+      } finally {
+        this.inFlightLocate = null;
+      }
+    })();
+
+    this.inFlightLocate = task;
+    return task;
   }
 
   async startWatching(
     getContext: () => { taches: Tache[]; isRestMode: boolean },
     onCityDetected: (cityName: string) => void,
     onAlert: (alert: GeoAlertEvent) => void,
+    onPositionUpdate?: (loc: LocatedCityResult) => void,
   ): Promise<void> {
     if (this.watchId) return;
 
@@ -277,11 +413,11 @@ class GeoRadarService {
       }
 
       const id = await Geolocation.watchPosition(
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 },
+        { enableHighAccuracy: true, timeout: GNSS_POSITION_TIMEOUT_MS, maximumAge: 10000 },
         (position: Position | null) => {
           if (!position) return;
           const { taches, isRestMode } = getContext();
-          void this.handlePosition(position, taches, isRestMode, onCityDetected, onAlert);
+          void this.handlePosition(position, taches, isRestMode, onCityDetected, onAlert, onPositionUpdate);
         },
       );
       this.watchId = id;
@@ -306,10 +442,24 @@ class GeoRadarService {
     isRestMode: boolean,
     onCityDetected: (cityName: string) => void,
     onAlert: (alert: GeoAlertEvent) => void,
+    onPositionUpdate?: (loc: LocatedCityResult) => void,
   ): Promise<void> {
     const lat = pos.coords.latitude;
     const lon = pos.coords.longitude;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
     const now = Date.now();
+    const accuracyMeters =
+      typeof pos.coords.accuracy === 'number' &&
+      Number.isFinite(pos.coords.accuracy) &&
+      pos.coords.accuracy >= 0
+        ? Math.round(pos.coords.accuracy)
+        : null;
+    const timestamp =
+      typeof pos.timestamp === 'number' &&
+      Number.isFinite(pos.timestamp) &&
+      pos.timestamp > 0
+        ? new Date(pos.timestamp).toISOString()
+        : new Date(now).toISOString();
 
     let speedMs = typeof pos.coords.speed === 'number' && pos.coords.speed >= 0 ? pos.coords.speed : 0;
     let headingDeg =
@@ -332,25 +482,51 @@ class GeoRadarService {
     const radiusMeters = computeAdaptiveRadiusMeters(speedKmh);
 
     // Ville la plus proche pour mise à jour discrète de la barre d'état
-    let nearest: Lieu | null = null;
-    let nearestDist = Infinity;
-    for (const lieu of LIEUX_ALGERIE) {
-      const d = haversineDistanceMeters(lat, lon, lieu.latitude, lieu.longitude);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearest = lieu;
-      }
-    }
-    if (nearest && nearestDist <= 6000) {
-      onCityDetected(nearest.nom);
-    } else if (now - this.lastGeocodeTs > 120000) {
-      // Loin de tout lieu connu : identification de la commune réelle via Nominatim (avec cache local)
-      this.lastGeocodeTs = now;
-      const fallbackName = nearest && nearestDist <= 25000 ? nearest.nom : null;
-      void reverseGeocodeCity(lat, lon).then((place) => {
-        if (place) onCityDetected(place.commune);
-        else if (fallbackName) onCityDetected(fallbackName);
+    const resolved = resolveCityFromCoordinates(lat, lon);
+    if (resolved.city && resolved.nearestKnownDistMeters <= 6000) {
+      onCityDetected(resolved.city);
+      onPositionUpdate?.({
+        city: resolved.city,
+        wilaya: resolved.wilaya ?? '',
+        lat,
+        lon,
+        accuracyMeters,
+        timestamp,
+        fromGps: true,
       });
+    } else if (now - this.lastGeocodeTs > 120000) {
+      // Loin de tout lieu connu : identification optionnelle via Nominatim si en ligne, sinon dictionnaire local / GPS brut
+      this.lastGeocodeTs = now;
+      const fallbackName = resolved.city ?? 'Position GPS';
+      const fallbackWilaya = resolved.wilaya ?? '';
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (isOnline) {
+        void reverseGeocodeCity(lat, lon).then((place) => {
+          const finalCity = place?.commune ?? fallbackName;
+          const finalWilaya = place?.wilaya ?? fallbackWilaya;
+          onCityDetected(finalCity);
+          onPositionUpdate?.({
+            city: finalCity,
+            wilaya: finalWilaya,
+            lat,
+            lon,
+            accuracyMeters,
+            timestamp,
+            fromGps: true,
+          });
+        });
+      } else {
+        onCityDetected(fallbackName);
+        onPositionUpdate?.({
+          city: fallbackName,
+          wilaya: fallbackWilaya,
+          lat,
+          lon,
+          accuracyMeters,
+          timestamp,
+          fromGps: true,
+        });
+      }
     }
 
     // Mode Repos : coupe 100 % des alertes

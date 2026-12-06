@@ -45,6 +45,9 @@ jobs:
       - name: Weather safety & concurrency test suite
         run: node scripts/test-weather.mjs
 
+      - name: Location & autonomous GPS test suite
+        run: node scripts/test-location.mjs
+
       - name: Build web bundle
         run: npm run build
 

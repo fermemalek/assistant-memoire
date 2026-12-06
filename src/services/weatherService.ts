@@ -40,11 +40,23 @@ export interface WeatherSnapshot {
   fromCache?: boolean;
 }
 
+export type LocationSource = 'gps' | 'last_known' | 'manual' | 'unknown';
+
+export interface LocationState {
+  source: LocationSource;
+  city: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracyMeters: number | null;
+  timestamp: string | null;
+}
+
 export interface LastKnownGpsPosition {
   city: string;
   latitude: number;
   longitude: number;
   recordedAt: string;
+  accuracyMeters?: number | null;
 }
 
 export interface FetchWeatherOptions {
@@ -130,6 +142,21 @@ export function formatCompactWeatherTime(isoOrLocal: string): string {
   const hh = String(d.getHours()).padStart(2, '0');
   const min = String(d.getMinutes()).padStart(2, '0');
   return `${dd}/${mm} ${hh}:${min}`;
+}
+
+/** Formate l'ancienneté d'une position de façon compacte pour écrans 360 px. */
+export function formatLocationAge(isoTimestamp: string | null, nowMs = Date.now()): string {
+  if (!isoTimestamp) return '';
+  const ts = Date.parse(isoTimestamp);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return "à l'instant";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `il y a ${diffMin} min`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `il y a ${diffHours} h`;
+  const diffDays = Math.floor(diffHours / 24);
+  return `il y a ${diffDays} j`;
 }
 
 /**
@@ -302,8 +329,21 @@ export function saveLastKnownGpsPosition(pos: LastKnownGpsPosition): void {
   ) {
     return;
   }
+  const accuracyMeters =
+    isFiniteNum(pos.accuracyMeters) && pos.accuracyMeters >= 0
+      ? Math.round(pos.accuracyMeters)
+      : null;
   try {
-    localStorage.setItem(LAST_GPS_POS_KEY, JSON.stringify(pos));
+    localStorage.setItem(
+      LAST_GPS_POS_KEY,
+      JSON.stringify({
+        city: pos.city.trim(),
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        recordedAt: pos.recordedAt,
+        accuracyMeters,
+      }),
+    );
   } catch {
     // Ignore quota
   }
@@ -323,11 +363,16 @@ export function loadLastKnownGpsPosition(): LastKnownGpsPosition | null {
     ) {
       return null;
     }
+    const accuracyMeters =
+      isFiniteNum(obj.accuracyMeters) && obj.accuracyMeters >= 0
+        ? Math.round(obj.accuracyMeters)
+        : null;
     return {
       city: obj.city.trim(),
       latitude: obj.latitude,
       longitude: obj.longitude,
       recordedAt: obj.recordedAt,
+      accuracyMeters,
     };
   } catch {
     return null;

@@ -33,7 +33,7 @@ export interface WeatherSnapshot {
   fromCache?: boolean;
 }
 
-const WEATHER_CACHE_KEY = 'assistant_memoire_weather_cache_v2';
+const WEATHER_CACHE_KEY = 'assistant_memoire_weather_cache_v3';
 
 export function degreesToCardinal(deg: number): CardinalDirection {
   const normalized = ((deg % 360) + 360) % 360;
@@ -106,6 +106,13 @@ export async function fetchLiveWeather(
   latitude: number,
   longitude: number,
 ): Promise<WeatherSnapshot | null> {
+  const fallback = () => {
+    const cached = loadCachedWeather();
+    if (!cached || cached.city !== city ||
+        Math.abs(cached.latitude - latitude) > 0.01 ||
+        Math.abs(cached.longitude - longitude) > 0.01) return null;
+    return { ...cached, sprayWarning: 'Données en cache — vérifier sur place' };
+  };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4500);
 
@@ -118,7 +125,7 @@ export async function fetchLiveWeather(
 
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) {
-      return loadCachedWeather();
+      return fallback();
     }
 
     const data = (await res.json()) as {
@@ -137,17 +144,22 @@ export async function fetchLiveWeather(
       };
     };
 
-    if (!data.current) {
-      return loadCachedWeather();
+    if (!data.current || ![
+      data.current.weather_code, data.current.wind_direction_10m,
+      data.current.wind_speed_10m, data.current.temperature_2m,
+      data.current.apparent_temperature, data.daily?.temperature_2m_min?.[0],
+      data.daily?.temperature_2m_max?.[0],
+    ].every(v => typeof v === 'number' && Number.isFinite(v))) {
+      return fallback();
     }
 
-    const code = Number(data.current.weather_code ?? 0);
+    const code = Number(data.current.weather_code !);
     const windDeg = Number(data.current.wind_direction_10m ?? 0);
     const windSpeed = Math.round(Number(data.current.wind_speed_10m ?? 0));
-    const temp = Math.round(Number(data.current.temperature_2m ?? 20) * 10) / 10;
-    const feels = Math.round(Number(data.current.apparent_temperature ?? temp) * 10) / 10;
-    const minT = Math.round(Number(data.daily?.temperature_2m_min?.[0] ?? temp - 4) * 10) / 10;
-    const maxT = Math.round(Number(data.daily?.temperature_2m_max?.[0] ?? temp + 5) * 10) / 10;
+    const temp = Math.round(Number(data.current.temperature_2m !) * 10) / 10;
+    const feels = Math.round(Number(data.current.apparent_temperature !) * 10) / 10;
+    const minT = Math.round(Number(data.daily?.temperature_2m_min?.[0] !) * 10) / 10;
+    const maxT = Math.round(Number(data.daily?.temperature_2m_max?.[0] !) * 10) / 10;
     const decoded = decodeWmoCode(code);
     const isHighWind = windSpeed >= 15;
 
@@ -159,8 +171,8 @@ export async function fetchLiveWeather(
       feelsLikeC: feels,
       minTempC: minT,
       maxTempC: maxT,
-      sunrise: extractHHMM(data.daily?.sunrise?.[0], '07:30'),
-      sunset: extractHHMM(data.daily?.sunset?.[0], '17:45'),
+      sunrise: extractHHMM(data.daily?.sunrise?.[0]),
+      sunset: extractHHMM(data.daily?.sunset?.[0]),
       windSpeedKmh: windSpeed,
       windDirectionDeg: Math.round(windDeg),
       windCardinal: degreesToCardinal(windDeg),
@@ -170,7 +182,7 @@ export async function fetchLiveWeather(
       isHighWind,
       sprayWarning: isHighWind
         ? 'Pulvérisation déconseillée — vent fort'
-        : 'Conditions calmes — vent favorable',
+        : 'Vent faible — vérifier les conditions sur place',
       updatedAt: new Date().toISOString(),
       fromCache: false,
     };
@@ -178,7 +190,7 @@ export async function fetchLiveWeather(
     saveCachedWeather(snapshot);
     return snapshot;
   } catch {
-    return loadCachedWeather();
+    return fallback();
   } finally {
     clearTimeout(timer);
   }

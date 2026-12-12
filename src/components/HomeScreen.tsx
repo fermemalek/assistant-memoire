@@ -794,7 +794,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   temporalStatus === 'done'
                     ? { label: 'Accomplie', cls: 'bg-emerald-100 text-emerald-800' }
                     : temporalStatus === 'overdue'
-                      ? { label: 'En retard', cls: 'bg-rose-100 text-rose-800' }
+                      ? { label: 'En retard', cls: 'bg-gray-100 text-gray-600' }
                       : temporalStatus === 'upcoming'
                         ? { label: 'À venir', cls: 'bg-sky-100 text-sky-800' }
                         : { label: 'Sans horaire', cls: 'bg-slate-100 text-slate-600' };
@@ -803,9 +803,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     key={task.id}
                     className={`flex items-center justify-between rounded-2xl border p-4 shadow-sm transition ${completed
                       ? 'border-emerald-200 bg-emerald-50/30'
-                      : temporalStatus === 'overdue'
-                        ? 'border-rose-200 bg-rose-50/40'
-                        : 'border-gray-100 bg-white'
+                      : 'border-gray-100 bg-white'
                       }`}
                   >
                     <div

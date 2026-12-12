@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Check, NotebookPen, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, NotebookPen, Pencil, Plus, Mic, Search, Trash2, X } from 'lucide-react';
 import type { Remarque } from '../types/models';
 import { MOIS_FR } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
@@ -11,6 +11,7 @@ interface RemarquesScreenProps {
   onDelete: (id: string) => Promise<void>;
   onDeleteAll: () => Promise<void>;
   onBack: () => void;
+  onDictate: () => void;
 }
 
 function formatNoteDate(iso: string): string {
@@ -31,6 +32,7 @@ export const RemarquesScreen: React.FC<RemarquesScreenProps> = ({
   onDelete,
   onDeleteAll,
   onBack,
+  onDictate,
 }) => {
   const [newText, setNewText] = useState('');
   const [query, setQuery] = useState('');
@@ -88,15 +90,16 @@ export const RemarquesScreen: React.FC<RemarquesScreenProps> = ({
             <ArrowLeft className="h-5 w-5" />
           </button>
           <div>
-            <h1 className="text-xl font-bold tracking-tight">Remarques &amp; Notes</h1>
+            <h1 className="text-xl font-bold tracking-tight">Remarques</h1>
             <p className="text-xs text-white/75">
-              {remarques.length} note{remarques.length > 1 ? 's' : ''} · hors agenda
+              {remarques.length} remarque{remarques.length > 1 ? 's' : ''} · hors agenda
             </p>
           </div>
         </div>
       </header>
 
       <main className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <button type="button" onClick={onDictate} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0F2537] px-4 py-4 text-base font-bold text-white"><Mic className="h-5 w-5" /> Dicter une remarque</button>
         {/* Ajout rapide */}
         <form onSubmit={handleAdd} className="space-y-2.5 rounded-2xl bg-white p-4 shadow-card">
           <textarea
@@ -124,7 +127,7 @@ export const RemarquesScreen: React.FC<RemarquesScreenProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Rechercher dans les notes…"
+              placeholder="Rechercher dans les remarques…"
               className="w-full bg-transparent text-sm text-[#2D3436] focus:outline-none"
             />
           </label>
@@ -135,7 +138,7 @@ export const RemarquesScreen: React.FC<RemarquesScreenProps> = ({
           <div className="rounded-2xl bg-white px-5 py-8 text-center text-sm text-[#636E72] shadow-card">
             <NotebookPen className="mx-auto mb-2 h-6 w-6 text-[#0F2537]/50" />
             {remarques.length === 0
-              ? 'Aucune remarque pour le moment. Vos notes terrain apparaîtront ici.'
+              ? 'Aucune remarque pour le moment. Vos remarques apparaîtront ici.'
               : 'Aucune remarque ne correspond à votre recherche.'}
           </div>
         ) : (

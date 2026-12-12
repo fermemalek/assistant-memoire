@@ -247,7 +247,8 @@ class VoiceService {
     // En dictée Web, ne pas ouvrir MediaRecorder en parallèle : certains navigateurs
     // Android coupent SpeechRecognition quand deux clients sollicitent le microphone.
     // Un audio n'est conservé qu'en mode mémo explicite ou en panne de réseau.
-    const hasHardwareMic = mode === 'dictation' && !Capacitor.isNativePlatform()
+    const networkAvailable = await this.isNetworkConnected();
+    const hasHardwareMic = mode === 'dictation' && !Capacitor.isNativePlatform() && networkAvailable
       ? false
       : await this.startMediaRecorder();
 
@@ -392,9 +393,10 @@ class VoiceService {
     const hasValidTranscript = rawTranscript.length > 0;
     const online = await this.isNetworkConnected();
 
-    // Conserve durablement l'audio original s'il existe, ou une trace jusqu'à validation explicite
+    // Conserver uniquement les vrais audios hors connexion : jamais de traces audio
+    // d'échec de reconnaissance quand le réseau est disponible.
     let audioEntry: FileAudio | null = null;
-    if (hasValidTranscript || (base64Audio && (!online || usedEngine === 'audio_only' && !this.webSpeechError))) {
+    if (!online && base64Audio) {
       audioEntry = {
         id: `aud-${Date.now()}`,
         tache_id: null,
@@ -439,17 +441,18 @@ class VoiceService {
         engine: usedEngine,
       };
     } catch {
-      if (audioEntry) {
-        await dbService.updateFileAudioStatut(audioEntry.id, 'erreur');
-      }
+      // En ligne : ne pas persister de mémo inutile pour une erreur du modèle.
+      // Hors ligne : le fichier audio véritable reste disponible pour reprise.
       return {
-        audioEntry: audioEntry ? { ...audioEntry, statut: 'erreur' } : null,
+        audioEntry,
         extracted: null,
-        queuedOffline: Boolean(audioEntry),
+        queuedOffline: Boolean(audioEntry && !online),
         transcript: rawTranscript,
         engine: usedEngine,
         errorCode: 'ANALYSIS_FAILED',
-        errorMessage: 'Transcription reçue mais analyse impossible — mémo conservé.',
+        errorMessage: online
+          ? 'La transcription a réussi, mais la conversion a échoué. Aucun audio ajouté.'
+          : 'Hors connexion : audio conservé pour traitement ultérieur.',
       };
     }
   }

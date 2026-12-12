@@ -35,9 +35,11 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
   const [frequence, setFrequence] = useState<FrequenceTache>('ponctuel');
   const [dateFin, setDateFin] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [reviewStage, setReviewStage] = useState(0);
 
   useEffect(() => {
     if (!draft) return;
+    setReviewStage(0);
     setTitre(draft.titre);
     setDate(draft.date);
     setHeure(draft.heure ? draft.heure.replace('h', ':') : '');
@@ -58,6 +60,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!titre.trim() || isSaving) return;
+    if (reviewStage < 3) { setReviewStage((stage) => stage + 1); return; }
     setIsSaving(true);
     try {
       await triggerHaptic('heavy');
@@ -120,7 +123,8 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
         {/* Champs vérifiables et modifiables */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
 
-          <label className="block space-y-1">
+          <p className="rounded-xl bg-blue-50 px-3 py-3 text-sm font-semibold text-blue-900">{reviewStage === 0 ? '1/4 — Ai-je bien compris le type et le contenu de votre demande ?' : reviewStage === 1 ? '2/4 — Confirmez la date et l’heure (facultative).' : reviewStage === 2 ? '3/4 — Confirmez l’endroit (facultatif).' : '4/4 — Dernière vérification avant programmation.'}</p>
+          {(reviewStage === 0 || reviewStage === 3) && <><label className="block space-y-1">
             <span className="text-xs font-bold text-[#636E72]">Tâche détectée</span>
             <input
               type="text"
@@ -151,7 +155,8 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
             </div>
           </div>
 
-          <p className="rounded-xl bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">Vérifiez chaque information. Une heure ou un endroit non dicté reste facultatif.</p>
+          </>}
+          {(reviewStage === 1 || reviewStage === 3) && <><p className="rounded-xl bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">L’heure est facultative : aucune alarme n’est inventée.</p>
           <div className="grid grid-cols-2 gap-3">
             <label className="block space-y-1">
               <span className="text-xs font-bold text-[#636E72]">Date</span>
@@ -188,7 +193,8 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
               : 'Aucune heure définie — tâche sans horaire fixe (pas de 08h30 imposé).'}
           </div>
 
-          <label className="block space-y-1">
+          </>}
+          {(reviewStage === 2 || reviewStage === 3) && <><label className="block space-y-1">
             <span className="text-xs font-bold text-[#636E72]">Endroit (facultatif)</span>
             <input
               type="text"
@@ -203,7 +209,8 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
             </datalist>
           </label>
 
-          <div className="grid grid-cols-2 gap-3">
+          </>}
+          {reviewStage === 3 && <div className="grid grid-cols-2 gap-3">
             <label className="block space-y-1">
               <span className="text-xs font-bold text-[#636E72]">Montant (DZD)</span>
               <input
@@ -239,7 +246,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
             </div>
           </div>
 
-          {frequence === 'quotidien' && (
+          {reviewStage === 3 && frequence === 'quotidien' && (
             <label className="block space-y-1">
               <span className="text-xs font-bold text-[#636E72]">
                 Jusqu’au (fin du mois en cours par défaut)
@@ -262,10 +269,10 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
         >
           <button
             type="button"
-            onClick={onCancel}
+            onClick={() => reviewStage > 0 ? setReviewStage((stage) => stage - 1) : onCancel()}
             className="rounded-2xl border border-stone-300 bg-[#F7F7F5] py-3 text-sm font-bold text-[#2D3436] active:scale-95"
           >
-            Annuler
+            {reviewStage > 0 ? 'Précédent' : 'Annuler'}
           </button>
           <button
             type="submit"
@@ -273,7 +280,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
             className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[#2E7D32] py-3 text-sm font-bold text-white shadow-sm active:scale-95 disabled:opacity-50"
           >
             <Check className="h-4 w-4 stroke-[3]" />
-            <span>{isSaving ? 'Programmation…' : 'Valider et programmer'}</span>
+            <span>{isSaving ? 'Programmation…' : reviewStage < 3 ? 'Confirmer et continuer' : 'Valider et programmer'}</span>
           </button>
         </div>
       </form>

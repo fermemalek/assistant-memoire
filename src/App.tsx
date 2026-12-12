@@ -367,6 +367,10 @@ export const App: React.FC = () => {
         };
         await dbService.addTache(newTask);
         setTaches((prev) => [newTask, ...prev]);
+        // Afficher immédiatement le jour enregistré pour éviter un second ajout par doute.
+        setSelectedDateIso(newTask.date);
+        setDayOriginScreen('accueil');
+        setScreen('jour');
         setFlashTask(null);
         flashTimerRef.current = null;
         showToast(

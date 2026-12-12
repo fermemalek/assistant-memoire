@@ -23,7 +23,7 @@ interface CreateModalProps {
   voiceDiagnostic?: string | null;
   onClose: () => void;
   onStartVoice: (options: { locale: SpeechLocale; mode: VoiceCaptureMode }) => Promise<void>;
-  onStopVoiceAndSave: (targetDateIso: string) => Promise<void>;
+  onStopVoiceAndSave: (targetDateIso: string) => Promise<boolean>;
   onCreateFromText: (input: {
     text: string;
     targetDateIso: string;
@@ -96,8 +96,9 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       setActiveVoiceMode(captureMode);
       await onStartVoice({ locale: speechLocale, mode: captureMode });
     } else {
-      await onStopVoiceAndSave(selectedDate);
-      onClose();
+      const success = await onStopVoiceAndSave(selectedDate);
+      // Conserver le formulaire et le diagnostic si aucune transcription n'a été obtenue.
+      if (success) onClose();
     }
   };
 

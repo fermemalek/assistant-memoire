@@ -458,11 +458,26 @@ class VoiceService {
   }
 
   async isNetworkConnected(): Promise<boolean> {
+    // L'icône 4G/Wi-Fi ne prouve pas que le réseau Internet répond.
+    // Contrôle HTTPS léger vers un service public CORS, sans cache ni données privées.
     try {
       const status = await Network.getStatus();
-      return status.connected;
+      if (!status.connected) return false;
     } catch {
-      return typeof navigator !== 'undefined' ? navigator.onLine : true;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    try {
+      const response = await fetch(
+        'https://api.open-meteo.com/v1/forecast?latitude=36.75&longitude=3.05&current=temperature_2m',
+        { method: 'GET', cache: 'no-store', signal: controller.signal },
+      );
+      return response.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 

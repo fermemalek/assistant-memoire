@@ -244,8 +244,12 @@ class VoiceService {
       }
     }
 
-    // 2. Mode mémo audio pur (Android ou PC) ou mode PWA PC (MediaRecorder + Web SpeechRecognition)
-    const hasHardwareMic = await this.startMediaRecorder();
+    // En dictée Web, ne pas ouvrir MediaRecorder en parallèle : certains navigateurs
+    // Android coupent SpeechRecognition quand deux clients sollicitent le microphone.
+    // Un audio n'est conservé qu'en mode mémo explicite ou en panne de réseau.
+    const hasHardwareMic = mode === 'dictation' && !Capacitor.isNativePlatform()
+      ? false
+      : await this.startMediaRecorder();
 
     if (!Capacitor.isNativePlatform() && mode === 'dictation') {
       const SpeechCtor = getSpeechRecognitionCtor();
@@ -271,7 +275,7 @@ class VoiceService {
           };
           this.recognition.start();
           this.activeEngine = 'web_speech';
-          return { started: true, hasHardwareMic, engine: 'web_speech' };
+          return { started: true, hasHardwareMic: true, engine: 'web_speech' };
         } catch {
           this.recognition = null;
         }
@@ -279,13 +283,13 @@ class VoiceService {
     }
 
     this.activeEngine = 'audio_only';
-    if (!hasHardwareMic) {
-      this.isRecording = false;
-    }
+    this.isRecording = false;
     return {
-      started: hasHardwareMic,
-      hasHardwareMic,
+      started: false,
+      hasHardwareMic: false,
       engine: 'audio_only',
+      errorCode: 'SPEECH_UNAVAILABLE',
+      errorMessage: 'Reconnaissance vocale indisponible dans ce navigateur. Aucun mémo parasite créé.',
     };
   }
 
@@ -390,7 +394,7 @@ class VoiceService {
 
     // Conserve durablement l'audio original s'il existe, ou une trace jusqu'à validation explicite
     let audioEntry: FileAudio | null = null;
-    if (base64Audio || hasValidTranscript) {
+    if (hasValidTranscript || (base64Audio && (!online || usedEngine === 'audio_only' && !this.webSpeechError))) {
       audioEntry = {
         id: `aud-${Date.now()}`,
         tache_id: null,
@@ -410,14 +414,14 @@ class VoiceService {
       return {
         audioEntry,
         extracted: null,
-        queuedOffline: Boolean(audioEntry),
+        queuedOffline: Boolean(audioEntry && !online),
         engine: usedEngine,
         errorCode: errorCode ?? 'EMPTY_TRANSCRIPT',
         errorMessage:
           errorMessage ??
-          (base64Audio
-            ? 'Mémo audio conservé — aucune transcription automatique.'
-            : 'Aucune parole reconnue. Essayez de parler plus près ou utilisez le mémo audio.'),
+          (!online && audioEntry
+            ? 'Hors connexion : mémo audio conservé pour traitement ultérieur.'
+            : 'Reconnaissance vocale échouée : aucun nouvel audio enregistré.'),
       };
     }
 

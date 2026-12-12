@@ -608,6 +608,7 @@ export const App: React.FC = () => {
     setIsRecording(false);
     const result = await voiceService.stopRecording(currentCity, undefined, undefined, true);
     const transcript = result.transcript?.trim();
+    if (result.audioEntry) setAudioQueue((prev) => [result.audioEntry!, ...prev]);
     setPartialTranscript('');
     if (!transcript) {
       const msg = result.errorMessage || 'Aucune parole reconnue. Réessayez la dictée.';
@@ -618,6 +619,11 @@ export const App: React.FC = () => {
     setVoiceDiagnostic(null);
     // La remarque est conservée comme texte, jamais transformée en tâche.
     await handleAddRemarque(transcript);
+    // Une remarque déjà transcrite et enregistrée ne doit pas rester comme mémo à convertir en tâche.
+    if (result.audioEntry) {
+      const remaining = await dbService.deleteFileAudio(result.audioEntry.id);
+      setAudioQueue(remaining);
+    }
     return transcript;
   };
 
@@ -663,6 +669,10 @@ export const App: React.FC = () => {
   };
 
   const handleConvertAudioToTask = async (entry: FileAudio) => {
+    if (entry.chemin_fichier.includes('/remarque_')) {
+      showToast('Ce mémo est une remarque, pas une tâche.');
+      return;
+    }
     const phrase = entry.transcription?.trim() || window.prompt('Transcription indisponible. Écoutez le mémo puis saisissez son contenu :')?.trim();
     if (!phrase) {
       showToast('Audio conservé : aucune transcription disponible');

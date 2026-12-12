@@ -604,6 +604,23 @@ export const App: React.FC = () => {
     return true;
   };
 
+  const handleStopVoiceForRemark = async (): Promise<string | null> => {
+    setIsRecording(false);
+    const result = await voiceService.stopRecording(currentCity, undefined, undefined, true);
+    const transcript = result.transcript?.trim();
+    setPartialTranscript('');
+    if (!transcript) {
+      const msg = result.errorMessage || 'Aucune parole reconnue. Réessayez la dictée.';
+      setVoiceDiagnostic(msg);
+      showToast(msg, 4500);
+      return null;
+    }
+    setVoiceDiagnostic(null);
+    // La remarque est conservée comme texte, jamais transformée en tâche.
+    await handleAddRemarque(transcript);
+    return transcript;
+  };
+
   const handleConfirmVoiceDraft = async (validatedTask: Tache) => {
     void requestWebNotificationPermission();
     await dbService.addTache(validatedTask);
@@ -830,6 +847,7 @@ export const App: React.FC = () => {
         }}
         onStartVoice={handleStartVoice}
         onStopVoiceAndSave={handleStopVoiceAndSave}
+        onStopVoiceForRemark={handleStopVoiceForRemark}
         onCreateFromText={handleCreateFromText}
         onCreateRemarque={handleAddRemarque}
       />

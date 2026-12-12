@@ -51,7 +51,6 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
 
   if (!draft) return null;
 
-  const wilayas = lieux.filter((l) => l.type === 'wilaya');
   const allPlaces = lieux.filter((l) => l.type === 'commune' || l.type === 'wilaya');
   const selectedPlace = lieuPersonnalise || lieuWilaya;
 

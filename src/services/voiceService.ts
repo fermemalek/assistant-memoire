@@ -293,6 +293,7 @@ class VoiceService {
     currentCity: string,
     manualFallbackText?: string,
     targetDateIso?: string,
+    skipTaskAnalysis = false,
   ): Promise<VoiceStopResult> {
     const durationMs = Math.max(600, Date.now() - this.startTimestamp);
     const usedEngine = this.activeEngine;
@@ -418,6 +419,10 @@ class VoiceService {
             ? 'Mémo audio conservé — aucune transcription automatique.'
             : 'Aucune parole reconnue. Essayez de parler plus près ou utilisez le mémo audio.'),
       };
+    }
+
+    if (skipTaskAnalysis) {
+      return { audioEntry, extracted: null, queuedOffline: false, transcript: rawTranscript, engine: usedEngine };
     }
 
     try {

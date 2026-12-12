@@ -79,7 +79,7 @@ function applyVoiceCorrections(title: string): string {
   // approximative ne doit transformer un autre lieu ou une autre tâche.
   let result = title;
   for (const { heard, corrected } of items) {
-    if (!/^[\\p{L}]+(?:[-'][\\p{L}]+)*$/u.test(heard) || !/^[\\p{L}]+(?:[-'][\\p{L}]+)*$/u.test(corrected)) continue;
+    if (!/^[\p{L}]+(?:[-'][\p{L}]+)*$/u.test(heard) || !/^[\p{L}]+(?:[-'][\p{L}]+)*$/u.test(corrected)) continue;
     const escaped = heard.replace(/[.*+?^$\u007b\u007d()|[\]\\]/g, '\\$&');
     result = result.replace(new RegExp('(^|[^\\p{L}])(' + escaped + ')(?=$|[^\\p{L}])', 'giu'), (_m, before: string) => before + corrected);
   }
@@ -265,7 +265,7 @@ function detectLocation(
   ];
   const containsPhrase = (haystack: string, phrase: string): boolean => {
     const escaped = normalizeText(phrase).replace(/[.*+?^$\u007b\u007d()|[\]\\]/g, '\\$&');
-    return new RegExp('(^|[^\\p{L}])' + escaped.replace(/\\s+/g, '\\s+') + '(?=$|[^\\p{L}])', 'iu').test(haystack);
+    return new RegExp('(^|[^\\p{L}])' + escaped.replace(/\s+/g, '\\s+') + '(?=$|[^\\p{L}])', 'iu').test(haystack);
   };
   for (const alias of placeAliases) {
     if (alias.names.some((name) => containsPhrase(norm, name))) {

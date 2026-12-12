@@ -394,7 +394,7 @@ class VoiceService {
       audioEntry = {
         id: `aud-${Date.now()}`,
         tache_id: null,
-        chemin_fichier: `offline_notes/note_${Date.now()}.webm`,
+        chemin_fichier: `offline_notes/${skipTaskAnalysis ? 'remarque' : 'tache'}_${Date.now()}.webm`,
         donnees_base64: base64Audio,
         mime_type: mimeType,
         transcription: hasValidTranscript ? rawTranscript : null,

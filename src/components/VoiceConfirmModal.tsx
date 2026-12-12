@@ -35,9 +35,11 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
   const [frequence, setFrequence] = useState<FrequenceTache>('ponctuel');
   const [dateFin, setDateFin] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmationStep, setConfirmationStep] = useState<'interpretation' | 'details'>('interpretation');
 
   useEffect(() => {
     if (!draft) return;
+    setConfirmationStep('interpretation');
     setTitre(draft.titre);
     setDate(draft.date);
     setHeure(draft.heure ? draft.heure.replace('h', ':') : '');
@@ -52,10 +54,15 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
   if (!draft) return null;
 
   const wilayas = lieux.filter((l) => l.type === 'wilaya');
+  const communes = lieux.filter((l) => l.type === 'commune' && l.wilaya_parent === lieuWilaya);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!titre.trim() || isSaving) return;
+    if (confirmationStep === 'interpretation') {
+      setConfirmationStep('details');
+      return;
+    }
     setIsSaving(true);
     try {
       await triggerHaptic('heavy');
@@ -99,7 +106,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
           <div>
             <h2 className="text-base font-bold">Vérifier et valider</h2>
             <p className="text-xs text-white/75">
-              Vérifiez les détails avant de programmer dans votre agenda
+              {confirmationStep === 'interpretation' ? 'Étape 1/2 — vérifier la compréhension du mémo' : 'Étape 2/2 — confirmer la date, l’heure et le lieu'}
             </p>
           </div>
           <button
@@ -114,6 +121,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
 
         {/* Champs vérifiables et modifiables */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
+          {confirmationStep === 'interpretation' ? (<>
           <label className="block space-y-1">
             <span className="text-xs font-bold text-[#636E72]">Tâche détectée</span>
             <input
@@ -145,6 +153,8 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
             </div>
           </div>
 
+          </>) : (<>
+          <p className="rounded-xl bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">Confirmez séparément la date, l’heure et le lieu. Une information absente reste facultative.</p>
           <div className="grid grid-cols-2 gap-3">
             <label className="block space-y-1">
               <span className="text-xs font-bold text-[#636E72]">Date</span>
@@ -186,7 +196,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
               <span className="text-xs font-bold text-[#636E72]">Wilaya</span>
               <select
                 value={lieuWilaya}
-                onChange={(e) => setLieuWilaya(e.target.value)}
+                onChange={(e) => { setLieuWilaya(e.target.value); setLieuPersonnalise(''); }}
                 className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm"
               >
                 <option value="">— Aucune wilaya —</option>
@@ -201,11 +211,13 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
               <span className="text-xs font-bold text-[#636E72]">Lieu / Commune</span>
               <input
                 type="text"
+                list="voice-communes"
                 value={lieuPersonnalise}
                 onChange={(e) => setLieuPersonnalise(e.target.value)}
                 placeholder="Ex : Benhar, Aïn Oussara"
                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
               />
+              <datalist id="voice-communes">{communes.map((c) => <option key={c.id} value={c.nom} />)}</datalist>
             </label>
           </div>
 
@@ -259,6 +271,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
               />
             </label>
           )}
+          </>)}
         </div>
 
         {/* Boutons Annuler / Valider et programmer (avec safe-area Android) */}
@@ -268,7 +281,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
         >
           <button
             type="button"
-            onClick={onCancel}
+            onClick={() => confirmationStep === 'details' ? setConfirmationStep('interpretation') : onCancel()}
             className="rounded-2xl border border-stone-300 bg-[#F7F7F5] py-3 text-sm font-bold text-[#2D3436] active:scale-95"
           >
             Annuler
@@ -279,7 +292,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
             className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[#2E7D32] py-3 text-sm font-bold text-white shadow-sm active:scale-95 disabled:opacity-50"
           >
             <Check className="h-4 w-4 stroke-[3]" />
-            <span>{isSaving ? 'Programmation…' : 'Valider et programmer'}</span>
+            <span>{isSaving ? 'Programmation…' : confirmationStep === 'interpretation' ? 'Confirmer date et lieu' : 'Valider et programmer'}</span>
           </button>
         </div>
       </form>

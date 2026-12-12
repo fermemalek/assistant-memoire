@@ -6,7 +6,6 @@ import {
   MOIS_FR,
   getJourSemaineFromDate,
   getRelativeDayLabel,
-  getWeekDates,
   isTaskActiveOnDate,
   isTaskDoneOnDate,
   toIsoDate,
@@ -24,7 +23,12 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({
   onSelectDate,
   onBack,
 }) => {
-  const weekDates = getWeekDates(new Date());
+  const weekDates = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date();
+    date.setHours(12, 0, 0, 0);
+    date.setDate(date.getDate() + index - 3);
+    return date;
+  });
   const todayIso = toIsoDate(new Date());
 
   return (
@@ -45,7 +49,7 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({
           </button>
           <div>
             <h1 className="text-xl font-bold tracking-tight">Ma Semaine</h1>
-            <p className="text-xs text-white/75">7 jours (Lundi à Dimanche)</p>
+            <p className="text-xs text-white/75">7 jours glissants (3 avant, aujourd’hui, 3 après)</p>
           </div>
         </div>
       </header>

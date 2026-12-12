@@ -638,6 +638,10 @@ export const App: React.FC = () => {
     }
 
     setPendingVoiceDraft(null);
+    // Montrer immédiatement la journée programmée, même si elle est dans le futur.
+    setSelectedDateIso(validatedTask.date);
+    setDayOriginScreen('accueil');
+    setScreen('jour');
     showToast(
       validatedTask.frequence === 'quotidien'
         ? `Routine validée et programmée (${validatedTask.heure || 'chaque jour'})`

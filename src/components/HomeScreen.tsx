@@ -871,12 +871,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           )}
         </section>
 
-        {/* REMARQUES & NOTES (notes libres, hors agenda) */}
+        {/* REMARQUES (hors agenda) */}
         <section className="space-y-2.5">
           <div className="flex items-center justify-between px-1">
             <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-500">
               <NotebookPen className="h-3.5 w-3.5 text-[#0F2537]" />
-              REMARQUES &amp; NOTES ({remarques.length})
+              REMARQUES ({remarques.length})
             </h3>
             <div className="flex items-center gap-1.5">
               <button
@@ -888,7 +888,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="inline-flex items-center gap-1 rounded-full bg-[#0F2537] px-3 py-1 text-[11px] font-bold text-white active:scale-95"
               >
                 <Plus className="h-3 w-3 stroke-[3]" />
-                Note
+                Remarque
               </button>
               {remarques.length > 0 && (
                 <button
@@ -1053,7 +1053,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             className="inline-flex items-center justify-center gap-1 rounded-xl border border-gray-100 bg-white px-2 py-2.5 text-xs font-semibold tracking-wide text-[#0F2537] shadow-[0_3px_0_0_#e5e7eb] transition hover:bg-gray-50 active:translate-y-0.5 active:shadow-none"
           >
             <NotebookPen className="h-3.5 w-3.5" />
-            Notes
+            Remarques
           </button>
 
           <button

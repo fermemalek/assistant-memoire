@@ -1,0 +1,20 @@
+{
+  "name": "Assistant Mémoire",
+  "short_name": "Mémoire",
+  "description": "Assistant quotidien hors-ligne (tâches, routines, remarques, météo et alarmes).",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F7F7F5",
+  "theme_color": "#0F2537",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -51,6 +51,40 @@ Extrais UNE tâche ou routine au format JSON STRICT uniquement (sans markdown) :
   "montant_dzd": number ou null
 }`;
 
+
+/** Corrections explicites conservées uniquement sur cet appareil, sans envoyer l'audio. */
+const VOICE_LEARNING_KEY = 'assistant-memoire-voice-corrections-v1';
+type VoiceCorrection = { heard: string; corrected: string };
+function voiceCorrections(): VoiceCorrection[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(VOICE_LEARNING_KEY) || '[]');
+    return Array.isArray(data) ? data.filter((v): v is VoiceCorrection =>
+      !!v && typeof v.heard === 'string' && typeof v.corrected === 'string') : [];
+  } catch { return []; }
+}
+export function rememberVoiceCorrection(heard: string, corrected: string): void {
+  const a = heard.trim(), b = corrected.trim();
+  if (!a || !b || normalizeText(a) === normalizeText(b)) return;
+  try {
+    const existing = voiceCorrections().filter(v => normalizeText(v.heard) !== normalizeText(a));
+    existing.push({ heard: a, corrected: b });
+    localStorage.setItem(VOICE_LEARNING_KEY, JSON.stringify(existing.slice(-150)));
+  } catch { /* Stockage indisponible : ne jamais bloquer la programmation. */ }
+}
+function applyVoiceCorrections(title: string): string {
+  const items = voiceCorrections();
+  const exact = items.find(v => normalizeText(v.heard) === normalizeText(title));
+  if (exact) return exact.corrected;
+  // Généraliser uniquement les corrections d'un mot unique, pas des phrases entières.
+  let result = title;
+  for (const { heard, corrected } of items) {
+    if (!/^\\p{L}+(?:[-']\\p{L}+)*$/u.test(heard) || !/^\\p{L}+(?:[-']\\p{L}+)*$/u.test(corrected)) continue;
+    const escaped = heard.replace(/[.*+?^$\u007b\u007d()|[\]\\]/g, '\\$&');
+    result = result.replace(new RegExp('(^|[^\\p{L}])(' + escaped + ')(?=$|[^\\p{L}])', 'giu'), (_m, before: string) => before + corrected);
+  }
+  return result;
+}
+
 function normalizeText(input: string): string {
   return input
     .toLowerCase()
@@ -313,7 +347,7 @@ export function analyzeLocally(
   const { lieu_wilaya, lieu_personnalise } = detectLocation(transcript, fallbackCity);
 
   return {
-    titre: cleanSmartTitle(transcript),
+    titre: applyVoiceCorrections(cleanSmartTitle(transcript)),
     jour_semaine,
     date,
     heure,
@@ -461,7 +495,8 @@ export async function routeToAI(
     }
 
     const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
-    return sanitizeAiJson(parsed, localFallback);
+    const aiResult = sanitizeAiJson(parsed, localFallback);
+    return { ...aiResult, titre: applyVoiceCorrections(aiResult.titre) };
   } catch {
     return localFallback;
   } finally {

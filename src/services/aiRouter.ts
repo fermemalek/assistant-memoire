@@ -217,6 +217,18 @@ function detectLocation(
 ): { lieu_wilaya: string; lieu_personnalise: string } {
   const norm = normalizeText(text);
 
+  // Variantes usuelles de transcription FR / darja / arabe des lieux.
+  const placeAliases: Array<{ names: string[]; commune: string; wilaya: string }> = [
+    { names: ['ain oussara', 'ain oussera', 'ain ousara', 'ain ouessara', 'ain wessara', 'عين وسارة', 'عين وسارا', 'عين اوسارة'], commune: 'Aïn Oussara', wilaya: 'Djelfa' },
+    { names: ['benhar', 'ben har', 'بن هار', 'بنهار'], commune: 'Benhar', wilaya: 'Djelfa' },
+    { names: ['alger', 'algiers', 'الجزائر', 'دزاير', 'dzayer'], commune: '', wilaya: 'Alger' },
+  ];
+  for (const alias of placeAliases) {
+    if (alias.names.some((name) => norm.includes(normalizeText(name)))) {
+      return { lieu_wilaya: alias.wilaya, lieu_personnalise: alias.commune };
+    }
+  }
+
   const communes = LIEUX_ALGERIE.filter((l) => l.type === 'commune');
   for (const commune of communes) {
     if (norm.includes(normalizeText(commune.nom))) {

@@ -134,6 +134,16 @@ function detectDateAndJour(
 ): { date: string; jour_semaine: JourSemaine } {
   const norm = normalizeText(text);
 
+  const relativeDays = norm.match(/\b(?:dans|apres|d'ici)\s+(\d{1,2}|deux|trois|quatre|cinq|six|sept)\s+jours?\b/);
+  if (relativeDays) {
+    const words: Record<string, number> = { deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7 };
+    const days = words[relativeDays[1]] ?? Number(relativeDays[1]);
+    if (days >= 0 && days <= 60) {
+      const target = addDaysIso(baseDateIso, days);
+      return { date: target, jour_semaine: getJourSemaineFromIso(target) };
+    }
+  }
+
   if (/\b(demain|ghedwa|ghodwa)\b/.test(norm) || /(غدوة|غدا|غداً)/.test(text)) {
     const tomorrow = addDaysIso(baseDateIso, 1);
     return { date: tomorrow, jour_semaine: getJourSemaineFromIso(tomorrow) };
@@ -245,12 +255,14 @@ function detectLocation(
     return { lieu_wilaya: knownPlace.wilaya, lieu_personnalise: knownPlace.commune };
   }
 
-  return { lieu_wilaya: fallbackCity.trim(), lieu_personnalise: '' };
+  return { lieu_wilaya: '', lieu_personnalise: '' };
 }
 
 function cleanSmartTitle(raw: string): string {
   let cleaned = convertArabicDigits(raw)
     .replace(/(اليوم|كل يوم|كل نهار|يوميا|يوميًا|غدوة|غدا|غداً)/g, ' ')
+    .replace(/\b(?:dans|apres|d'ici)\s+(?:\d{1,2}|deux|trois|quatre|cinq|six|sept)\s+jours?\b/gi, ' ')
+    .replace(/\b(demain|aujourd'hui|aujourdhui)\b/gi, ' ')
     .replace(/\b(chaque jour|tous les jours|tout les jours|koul youm|koul nhar)\b/gi, ' ')
     .replace(/(?:^|\s)(?:à|a|vers|pour|3la|ala|m3a)\s*\d{1,2}\s*(?:[hH:]\s*\d{0,2}|heures?\b)/gi, ' ')
     .replace(/\b\d{1,2}\s*(?:[hH:]\s*\d{0,2}|heures?\b)/gi, ' ')

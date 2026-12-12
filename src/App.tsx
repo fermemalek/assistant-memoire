@@ -591,12 +591,13 @@ export const App: React.FC = () => {
         result.errorMessage || 'Audio conservé (hors-ligne ou transcription impossible)';
       setVoiceDiagnostic(diag);
       showToast(diag, 4500);
-      return;
+      return false;
     }
 
     setVoiceDiagnostic(null);
     // Montre automatiquement la tâche extraite pour validation explicite avant programmation
     setPendingVoiceDraft({ draft: result.extracted, sourceAudioId: result.audioEntry?.id });
+    return true;
   };
 
   const handleConfirmVoiceDraft = async (validatedTask: Tache) => {

@@ -947,13 +947,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <p className="truncate text-sm font-semibold text-gray-800">
-                      {entry.transcription || 'Message vocal enregistré'}
+                      {entry.transcription || (entry.chemin_fichier.includes('/remarque_') ? 'Remarque vocale non transcrite' : entry.chemin_fichier.includes('/tache_') ? 'Tâche vocale non programmée' : 'Mémo vocal ancien — type à préciser')}
                     </p>
                     <span className="shrink-0 font-mono text-xs font-bold text-gray-400">
                       {formatHourFromIsoTimestamp(entry.cree_le)}
                     </span>
                   </div>
 
+                  <div className="text-xs font-semibold text-gray-500">{entry.chemin_fichier.includes('/remarque_') ? 'Remarque · en attente de transcription' : entry.chemin_fichier.includes('/tache_') ? 'Tâche · non programmée' : 'Ancien mémo · origine inconnue'}</div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -964,14 +965,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       Écouter
                     </button>
 
-                    <button
+                    {!entry.chemin_fichier.includes('/remarque_') && <button
                       type="button"
                       onClick={() => onConvertAudioToTask(entry)}
                       className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 active:scale-95"
                     >
                       <Wand2 className="h-3.5 w-3.5" />
                       Convertir en tâche
-                    </button>
+                    </button>}
 
                     <button
                       type="button"

@@ -26,6 +26,7 @@ export interface ExtractedTaskPayload {
   frequence: FrequenceTache;
   date_debut: string;
   source: 'ai' | 'local';
+  date_explicit?: boolean;
 }
 
 const AI_TIMEOUT_MS = 4000;
@@ -303,6 +304,7 @@ export function analyzeLocally(
   targetDateIso?: string,
 ): ExtractedTaskPayload {
   const baseDate = targetDateIso || toIsoDate(new Date());
+  const date_explicit = /\b(demain|aujourd'hui|aujourdhui|apres[- ]demain|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|dans\s+\d+\s+jours?|dans\s+(?:deux|trois|quatre|cinq|six|sept)\s+jours?|ghedwa|ghodwa|lyoum)\b|(?:غدوة|غدا|اليوم|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة|السبت|الأحد)|\b\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?\b/i.test(transcript);
   const frequence = detectFrequence(transcript);
   const heure = detectHeure(transcript);
   const { date, jour_semaine } = detectDateAndJour(transcript, baseDate);
@@ -322,6 +324,7 @@ export function analyzeLocally(
     frequence,
     date_debut: date,
     source: 'local',
+    date_explicit,
   };
 }
 
@@ -382,6 +385,7 @@ function sanitizeAiJson(
     frequence,
     date_debut: fallback.date_debut,
     source: 'ai',
+    date_explicit: fallback.date_explicit,
   };
 }
 

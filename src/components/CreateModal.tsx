@@ -24,6 +24,7 @@ interface CreateModalProps {
   onClose: () => void;
   onStartVoice: (options: { locale: SpeechLocale; mode: VoiceCaptureMode }) => Promise<void>;
   onStopVoiceAndSave: (targetDateIso: string) => Promise<boolean>;
+  onStopVoiceForRemark: () => Promise<string | null>;
   onCreateFromText: (input: {
     text: string;
     targetDateIso: string;
@@ -51,6 +52,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
   onClose,
   onStartVoice,
   onStopVoiceAndSave,
+  onStopVoiceForRemark,
   onCreateFromText,
   onCreateRemarque,
 }) => {
@@ -122,6 +124,19 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       onClose();
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleRemarkDictation = async () => {
+    await triggerHaptic('heavy');
+    if (!isRecording) {
+      await onStartVoice({ locale: speechLocale, mode: 'dictation' });
+    } else {
+      const saved = await onStopVoiceForRemark();
+      if (saved) {
+        setNoteInput('');
+        onClose();
+      }
     }
   };
 
@@ -210,7 +225,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
             >
               <label className="block space-y-1.5">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#636E72]">
-                  Votre note de terrain
+                  Votre remarque
                 </span>
                 <textarea
                   rows={5}
@@ -220,10 +235,20 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                   className="w-full rounded-xl border border-stone-300 bg-[#F7F7F5] px-3 py-2.5 text-sm text-[#2D3436] focus:border-[#0F2537] focus:outline-none"
                 />
               </label>
-              <p className="text-[11px] font-medium text-[#636E72]">
-                Les remarques sont rangées dans « Remarques &amp; Notes » et n’apparaissent
-                pas dans votre agenda.
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#636E72]">Langue</span>
+                <select value={speechLocale} onChange={(e) => setSpeechLocale(e.target.value as SpeechLocale)} disabled={isRecording} className="rounded-lg border border-stone-300 bg-white px-2 py-2 text-sm">
+                  <option value="fr-FR">Français</option>
+                  <option value="ar-DZ">Darja / arabe algérien</option>
+                </select>
+              </div>
+              <button type="button" onClick={handleRemarkDictation} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0F2537] py-3 text-sm font-bold text-white">
+                <Mic className="h-5 w-5" />
+                {isRecording ? 'Terminer et enregistrer la remarque' : 'Dicter une remarque'}
+              </button>
+              {partialTranscript && <p className="rounded-lg bg-emerald-50 p-3 text-sm">{partialTranscript}</p>}
+              {voiceDiagnostic && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{voiceDiagnostic}</p>}
+              <p className="text-[11px] font-medium text-[#636E72]">La dictée est enregistrée comme remarque, sans créer de tâche ni de rappel.</p>
               <button
                 type="submit"
                 disabled={!noteInput.trim() || isSubmitting}

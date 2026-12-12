@@ -10,7 +10,7 @@ import { CreateModal, type CreateMode } from './components/CreateModal';
 import { RemarquesScreen } from './components/RemarquesScreen';
 import { TaskEditModal } from './components/TaskEditModal';
 import { VoiceConfirmModal } from './components/VoiceConfirmModal';
-import { routeToAI, type ExtractedTaskPayload } from './services/aiRouter';
+import { routeToAI, rememberVoiceCorrection, type ExtractedTaskPayload } from './services/aiRouter';
 import { voiceService, type VoiceCaptureMode } from './services/voiceService';
 import type { SpeechLocale } from './plugins/nativeSpeech';
 import { geoRadarService, type GeoAlertEvent } from './services/geoRadarService';
@@ -631,6 +631,9 @@ export const App: React.FC = () => {
     void requestWebNotificationPermission();
     await dbService.addTache(validatedTask);
     setTaches((prev) => [validatedTask, ...prev]);
+    if (pendingVoiceDraft) {
+      rememberVoiceCorrection(pendingVoiceDraft.draft.titre, validatedTask.titre);
+    }
 
     if (pendingVoiceDraft?.sourceAudioId) {
       const remainingAudio = await dbService.deleteFileAudio(pendingVoiceDraft.sourceAudioId);

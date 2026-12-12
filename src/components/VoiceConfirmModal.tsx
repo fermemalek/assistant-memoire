@@ -35,10 +35,12 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
   const [frequence, setFrequence] = useState<FrequenceTache>('ponctuel');
   const [dateFin, setDateFin] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [dateConfirmed, setDateConfirmed] = useState(false);
 
   useEffect(() => {
     if (!draft) return;
     setTitre(draft.titre);
+    setDateConfirmed(Boolean(draft.date_explicit));
     setDate(draft.date);
     setHeure(draft.heure ? draft.heure.replace('h', ':') : '');
     setLieuWilaya(draft.lieu_wilaya || '');
@@ -56,7 +58,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!titre.trim() || isSaving) return;
+    if (!titre.trim() || !dateConfirmed || isSaving) return;
     setIsSaving(true);
     try {
       await triggerHaptic('heavy');
@@ -151,6 +153,15 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
           </div>
 
 <p className="rounded-xl bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">L’heure est facultative : aucune alarme n’est inventée.</p>
+          {!dateConfirmed && (
+            <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+              Quel jour faut-il programmer ? La date n’a pas été reconnue dans le mémo.
+              <button type="button" onClick={() => setDateConfirmed(true)} className="mt-2 block rounded-lg bg-amber-900 px-3 py-2 text-white">Confirmer la date affichée</button>
+            </div>
+          )}
+          {!heure && activite === 'Rendez-vous' && (
+            <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">À quelle heure est le rendez-vous ? Tu peux renseigner l’heure ci-dessous ou le laisser sans horaire.</p>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <label className="block space-y-1">
               <span className="text-xs font-bold text-[#636E72]">Date</span>
@@ -160,6 +171,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
                 value={date}
                 onChange={(e) => {
                   setDate(e.target.value);
+                  setDateConfirmed(true);
                   if (frequence === 'quotidien') {
                     setDateFin(getEndOfMonthIso(e.target.value));
                   }
@@ -268,7 +280,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
           </button>
           <button
             type="submit"
-            disabled={!titre.trim() || isSaving}
+            disabled={!titre.trim() || !dateConfirmed || isSaving}
             className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[#2E7D32] py-3 text-sm font-bold text-white shadow-sm active:scale-95 disabled:opacity-50"
           >
             <Check className="h-4 w-4 stroke-[3]" />

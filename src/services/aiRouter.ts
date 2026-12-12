@@ -75,10 +75,11 @@ function applyVoiceCorrections(title: string): string {
   const items = voiceCorrections();
   const exact = items.find(v => normalizeText(v.heard) === normalizeText(title));
   if (exact) return exact.corrected;
-  // Généraliser uniquement les corrections d'un mot unique, pas des phrases entières.
+  // Les corrections de phrases complètes restent exactes : aucune substitution
+  // approximative ne doit transformer un autre lieu ou une autre tâche.
   let result = title;
   for (const { heard, corrected } of items) {
-    if (!/^\\p{L}+(?:[-']\\p{L}+)*$/u.test(heard) || !/^\\p{L}+(?:[-']\\p{L}+)*$/u.test(corrected)) continue;
+    if (!/^[\\p{L}]+(?:[-'][\\p{L}]+)*$/u.test(heard) || !/^[\\p{L}]+(?:[-'][\\p{L}]+)*$/u.test(corrected)) continue;
     const escaped = heard.replace(/[.*+?^$\u007b\u007d()|[\]\\]/g, '\\$&');
     result = result.replace(new RegExp('(^|[^\\p{L}])(' + escaped + ')(?=$|[^\\p{L}])', 'giu'), (_m, before: string) => before + corrected);
   }
@@ -252,14 +253,22 @@ function detectLocation(
 ): { lieu_wilaya: string; lieu_personnalise: string } {
   const norm = normalizeText(text);
 
-  // Variantes usuelles de transcription FR / darja / arabe des lieux.
+  // Variantes attestées ou plausibles : correspondance par mots complets,
+  // jamais par sous-chaîne (« had » ne doit pas devenir une ville).
   const placeAliases: Array<{ names: string[]; commune: string; wilaya: string }> = [
-    { names: ['ain oussara', 'ain oussera', 'ain ousara', 'ain ouessara', 'ain wessara', 'عين وسارة', 'عين وسارا', 'عين اوسارة'], commune: 'Aïn Oussara', wilaya: 'Djelfa' },
+    { names: ['ain oussara', 'ain oussera', 'ain ousara', 'ain ouessara', 'ain wessara', 'ain ou sara', 'aine oussara', 'aïn oussara', 'عين وسارة', 'عين وسارا', 'عين اوسارة', 'عين وسره'], commune: 'Aïn Oussara', wilaya: 'Djelfa' },
     { names: ['benhar', 'ben har', 'بن هار', 'بنهار'], commune: 'Benhar', wilaya: 'Djelfa' },
+    { names: ['hassi bahbah', 'hassi bahba', 'hassi bah bah', 'حاسي بحبح'], commune: 'Hassi Bahbah', wilaya: 'Djelfa' },
+    { names: ['birine', 'berine', 'birin', 'بيرين'], commune: 'Birine', wilaya: 'Djelfa' },
+    { names: ['djelfa', 'jelfa', 'الجلفة'], commune: '', wilaya: 'Djelfa' },
     { names: ['alger', 'algiers', 'الجزائر', 'دزاير', 'dzayer'], commune: '', wilaya: 'Alger' },
   ];
+  const containsPhrase = (haystack: string, phrase: string): boolean => {
+    const escaped = normalizeText(phrase).replace(/[.*+?^$\u007b\u007d()|[\]\\]/g, '\\$&');
+    return new RegExp('(^|[^\\p{L}])' + escaped.replace(/\\s+/g, '\\s+') + '(?=$|[^\\p{L}])', 'iu').test(haystack);
+  };
   for (const alias of placeAliases) {
-    if (alias.names.some((name) => norm.includes(normalizeText(name)))) {
+    if (alias.names.some((name) => containsPhrase(norm, name))) {
       return { lieu_wilaya: alias.wilaya, lieu_personnalise: alias.commune };
     }
   }

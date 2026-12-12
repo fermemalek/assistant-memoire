@@ -830,6 +830,7 @@ export const App: React.FC = () => {
           onDelete={handleDeleteRemarque}
           onDeleteAll={handleDeleteAllRemarques}
           onBack={() => setScreen('accueil')}
+          onDictate={() => { setCreateModalMode('remarque'); setCreateModalDateIso(todayIso); }}
         />
       )}
 

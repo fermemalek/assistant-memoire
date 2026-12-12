@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Cloud, Play, Square, Trash2 } from 'lucide-react';
 import type { Tache } from '../types/models';
+import { isTaskActiveOnDate, isTaskDoneOnDate, toIsoDate } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
 import { speakText, stopSpeaking } from '../utils/speech';
 
@@ -24,8 +25,12 @@ export const BilanScreen: React.FC<BilanScreenProps> = ({
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
-  const accomplies = taches.filter((t) => t.statut === 'fait');
-  const aReporter = taches.filter((t) => t.statut === 'a_faire');
+  // Même périmètre que l'accueil : uniquement les tâches actives aujourd'hui.
+  // Une tâche prévue demain ne doit jamais être reportée une seconde fois.
+  const todayIso = toIsoDate(new Date());
+  const tachesDuJour = taches.filter((t) => isTaskActiveOnDate(t, todayIso));
+  const accomplies = tachesDuJour.filter((t) => isTaskDoneOnDate(t, todayIso));
+  const aReporter = tachesDuJour.filter((t) => !isTaskDoneOnDate(t, todayIso) && t.statut === 'a_faire');
 
   // Garde uniquement les sélections encore présentes dans la liste à reporter
   useEffect(() => {
@@ -63,7 +68,7 @@ export const BilanScreen: React.FC<BilanScreenProps> = ({
 
     const todoPart =
       aReporter.length > 0
-        ? ` Il reste ${aReporter.length} tâches à reporter à demain.`
+        ? ` Il reste ${aReporter.length} tâches du jour à reporter à demain.`
         : ' Tout est terminé pour la journée. Bravo.';
 
     const spoken = speakText(`${donePart}${todoPart}`);
@@ -102,7 +107,7 @@ export const BilanScreen: React.FC<BilanScreenProps> = ({
     await onCancelTasks(aReporter.map((t) => t.id));
     setSelectedIds([]);
     setConfirmCancelAll(false);
-    showFeedback('Toutes les tâches en attente ont été annulées.');
+    showFeedback('Les tâches du jour en attente ont été supprimées.');
   };
 
   const handleBack = async () => {
@@ -249,11 +254,11 @@ export const BilanScreen: React.FC<BilanScreenProps> = ({
                         className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700 transition-transform active:scale-95"
                       >
                         <Trash2 className="h-4 w-4" />
-                        <span>Tout annuler</span>
+                        <span>Supprimer les tâches du jour</span>
                       </button>
                     ) : (
                       <div className="flex items-center gap-2 rounded-full bg-red-50 px-3 py-1.5 border border-red-200">
-                        <span className="text-xs font-semibold text-red-800">Confirmer ?</span>
+                        <span className="text-xs font-semibold text-red-800">Supprimer définitivement ?</span>
                         <button
                           type="button"
                           onClick={handleCancelAllConfirmed}

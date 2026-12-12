@@ -248,9 +248,9 @@ class VoiceService {
     // Android coupent SpeechRecognition quand deux clients sollicitent le microphone.
     // Un audio n'est conservé qu'en mode mémo explicite ou en panne de réseau.
     const networkAvailable = await this.isNetworkConnected();
-    const hasHardwareMic = mode === 'dictation' && !Capacitor.isNativePlatform() && networkAvailable
-      ? false
-      : await this.startMediaRecorder();
+    if (mode !== 'dictation' || Capacitor.isNativePlatform() || !networkAvailable) {
+      await this.startMediaRecorder();
+    }
 
     if (!Capacitor.isNativePlatform() && mode === 'dictation') {
       const SpeechCtor = getSpeechRecognitionCtor();

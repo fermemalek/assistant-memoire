@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
 import App from './App';
+import { installAmTestSeed } from './testOnlyAmSeed';
 import './index.css';
 
 if (!Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
@@ -14,6 +15,7 @@ if (!Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
 
 // TEST SQLite backup: no settings popup during SAF instrumentation; native permissions not simulated.
 if (Capacitor.isNativePlatform()) {
+  installAmTestSeed();
   localStorage.setItem('assistant_memoire_exact_alarm_asked_v1','true');
   localStorage.setItem('assistant_memoire_battery_exemption_asked_v1','true');
 }

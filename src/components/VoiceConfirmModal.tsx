@@ -10,12 +10,14 @@ import {
 import type { ExtractedTaskPayload } from '../services/aiRouter';
 import { getEndOfMonthIso, getJourSemaineFromIso } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
+import { GeoTargetField } from './GeoTargetField';
+import type { GeoTargetDecision } from '../services/taskGeoTarget';
 
 interface VoiceConfirmModalProps {
   draft: ExtractedTaskPayload | null;
   lieux: Lieu[];
   onCancel: () => void;
-  onConfirm: (task: Tache) => Promise<void>;
+  onConfirm: (task: Tache, geoDecision: GeoTargetDecision) => Promise<void>;
 }
 
 export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
@@ -34,9 +36,13 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
   const [frequence, setFrequence] = useState<FrequenceTache>('ponctuel');
   const [dateFin, setDateFin] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [geoDecision, setGeoDecision] = useState<GeoTargetDecision>({ mode: 'keep' });
+  const [saveError, setSaveError] = useState('');
 
   useEffect(() => {
     if (!draft) return;
+    setGeoDecision({ mode: 'keep' });
+    setSaveError('');
     setTitre(draft.titre);
     setDate(draft.date);
     setHeure(draft.heure ? draft.heure.replace('h', ':') : '');
@@ -56,6 +62,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
     e.preventDefault();
     if (!titre.trim() || isSaving) return;
     setIsSaving(true);
+    setSaveError('');
     try {
       await triggerHaptic('heavy');
       const parsedMontant = montant.trim() ? Number(montant.replace(/\s+/g, '')) : null;
@@ -76,7 +83,9 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
         date_fin: isDaily ? dateFin || getEndOfMonthIso(date) : undefined,
         validations_dates: [],
       };
-      await onConfirm(newTask);
+      await onConfirm(newTask, geoDecision);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Enregistrement impossible. Réessayez.');
     } finally {
       setIsSaving(false);
     }
@@ -176,7 +185,7 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
               <span className="text-xs font-bold text-[#636E72]">Wilaya</span>
               <select
                 value={lieuWilaya}
-                onChange={(e) => setLieuWilaya(e.target.value)}
+                onChange={(e) => { setLieuWilaya(e.target.value); setGeoDecision({ mode: 'keep' }); }}
                 className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm"
               >
                 {wilayas.map((w) => (
@@ -191,12 +200,20 @@ export const VoiceConfirmModal: React.FC<VoiceConfirmModalProps> = ({
               <input
                 type="text"
                 value={lieuPersonnalise}
-                onChange={(e) => setLieuPersonnalise(e.target.value)}
+                onChange={(e) => { setLieuPersonnalise(e.target.value); setGeoDecision({ mode: 'keep' }); }}
                 placeholder="Ex : Benhar, Aïn Oussara"
                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
               />
             </label>
           </div>
+
+          <GeoTargetField
+            destination={{ lieu_wilaya: lieuWilaya, lieu_personnalise: lieuPersonnalise }}
+            decision={geoDecision}
+            onChange={setGeoDecision}
+            disabled={isSaving}
+          />
+          {saveError && <p role="alert" className="text-red-800">{saveError}</p>}
 
           <div className="grid grid-cols-2 gap-3">
             <label className="block space-y-1">

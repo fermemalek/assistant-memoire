@@ -13,6 +13,7 @@ import { VoiceConfirmModal } from './components/VoiceConfirmModal';
 import { routeToAI, type ExtractedTaskPayload } from './services/aiRouter';
 import { voiceService } from './services/voiceService';
 import { geoRadarService, type GeoAlertEvent } from './services/geoRadarService';
+import { requiresExplicitGeoTarget, saveTaskWithGeoTarget, type GeoTargetDecision } from './services/taskGeoTarget';
 import {
   requestBatteryExemptionOnFirstBoot,
   requestExactAlarmAccessOnce,
@@ -326,8 +327,8 @@ export const App: React.FC = () => {
     setTaches(updated);
   };
 
-  const handleSaveEditedTask = async (updatedTask: Tache) => {
-    await dbService.updateTache(updatedTask);
+  const handleSaveEditedTask = async (updatedTask: Tache, geoDecision: GeoTargetDecision) => {
+    await saveTaskWithGeoTarget(updatedTask, geoDecision, () => dbService.updateTache(updatedTask));
     setTaches((prev) => prev.map((t) => (t.id === updatedTask.id ? updatedTask : t)));
     showToast('Tâche mise à jour');
   };
@@ -428,14 +429,21 @@ export const App: React.FC = () => {
     setPendingVoiceDraft({ draft: result.extracted });
   };
 
-  const handleConfirmVoiceDraft = async (validatedTask: Tache) => {
+  const handleConfirmVoiceDraft = async (validatedTask: Tache, geoDecision: GeoTargetDecision) => {
     void requestWebNotificationPermission();
-    await dbService.addTache(validatedTask);
+    await saveTaskWithGeoTarget(validatedTask, geoDecision, () => dbService.addTache(validatedTask));
     setTaches((prev) => [validatedTask, ...prev]);
 
     if (pendingVoiceDraft?.sourceAudioId) {
-      const remainingAudio = await dbService.deleteFileAudio(pendingVoiceDraft.sourceAudioId);
-      setAudioQueue(remainingAudio);
+      try {
+        const remainingAudio = await dbService.deleteFileAudio(pendingVoiceDraft.sourceAudioId);
+        setAudioQueue(remainingAudio);
+      } catch {
+        // La tâche est déjà enregistrée. Ne pas pousser à une seconde création.
+        setPendingVoiceDraft(null);
+        showToast('Tâche enregistrée, message vocal non supprimé.');
+        return;
+      }
     }
 
     setPendingVoiceDraft(null);
@@ -466,7 +474,13 @@ export const App: React.FC = () => {
       activite: input.activite || extracted.activite,
       frequence: input.frequence || extracted.frequence,
     };
-    scheduleFlashValidation(merged);
+    if (requiresExplicitGeoTarget(merged)) {
+      // Un lieu hors dictionnaire doit pouvoir être confirmé sur un vrai relevé
+      // GPS avant création. Le rappel horaire reste disponible sans point.
+      setPendingVoiceDraft({ draft: merged });
+    } else {
+      scheduleFlashValidation(merged);
+    }
   };
 
   const handleConvertAudioToTask = async (entry: FileAudio) => {

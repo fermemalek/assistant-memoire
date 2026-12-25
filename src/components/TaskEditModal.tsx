@@ -9,12 +9,14 @@ import {
 } from '../types/models';
 import { getEndOfMonthIso, getJourSemaineFromIso } from '../utils/dates';
 import { triggerHaptic } from '../utils/haptics';
+import { GeoTargetField } from './GeoTargetField';
+import type { GeoTargetDecision } from '../services/taskGeoTarget';
 
 interface TaskEditModalProps {
   task: Tache | null;
   lieux: Lieu[];
   onClose: () => void;
-  onSave: (updated: Tache) => Promise<void>;
+  onSave: (updated: Tache, geoDecision: GeoTargetDecision) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
 
@@ -35,9 +37,14 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const [frequence, setFrequence] = useState<FrequenceTache>('ponctuel');
   const [dateFin, setDateFin] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [geoDecision, setGeoDecision] = useState<GeoTargetDecision>({ mode: 'keep' });
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   useEffect(() => {
     if (!task) return;
+    setGeoDecision({ mode: 'keep' });
+    setSaveError('');
     setTitre(task.titre);
     setDate(task.date);
     setHeure(task.heure ? task.heure.replace('h', ':') : '');
@@ -56,7 +63,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!titre.trim()) return;
+    if (!titre.trim() || saving) return;
     await triggerHaptic('medium');
     const parsedMontant = montant.trim() ? Number(montant.replace(/\s+/g, '')) : null;
     const updated: Tache = {
@@ -76,11 +83,20 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
           ? dateFin || getEndOfMonthIso(task.date_debut || date)
           : undefined,
     };
-    await onSave(updated);
-    onClose();
+    setSaving(true);
+    setSaveError('');
+    try {
+      await onSave(updated, geoDecision);
+      onClose();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Enregistrement impossible. Réessayez.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDelete = async () => {
+    if (saving) return;
     await triggerHaptic('heavy');
     await onDelete(task.id);
     onClose();
@@ -148,7 +164,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <span className="text-xs font-bold text-[#636E72]">Wilaya</span>
               <select
                 value={lieuWilaya}
-                onChange={(e) => setLieuWilaya(e.target.value)}
+                onChange={(e) => { setLieuWilaya(e.target.value); setGeoDecision({ mode: 'keep' }); }}
                 className="w-full rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm"
               >
                 {wilayas.map((w) => (
@@ -163,12 +179,21 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <input
                 type="text"
                 value={lieuPersonnalise}
-                onChange={(e) => setLieuPersonnalise(e.target.value)}
+                onChange={(e) => { setLieuPersonnalise(e.target.value); setGeoDecision({ mode: 'keep' }); }}
                 placeholder="Ex : Benhar, Aïn Oussara"
                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
               />
             </label>
           </div>
+
+          <GeoTargetField
+            existingId={task.id}
+            destination={{ lieu_wilaya: lieuWilaya, lieu_personnalise: lieuPersonnalise }}
+            decision={geoDecision}
+            onChange={setGeoDecision}
+            disabled={saving}
+          />
+          {saveError && <p role="alert" className="text-red-800">{saveError}</p>}
 
           <div className="space-y-1.5">
             <span className="text-xs font-bold text-[#636E72]">Activité</span>
@@ -279,6 +304,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
           <button
             type="submit"
+            disabled={saving}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2537] px-5 py-2.5 text-sm font-bold text-white"
           >
             <Save className="h-4 w-4" />

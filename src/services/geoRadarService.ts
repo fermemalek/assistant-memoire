@@ -3,6 +3,7 @@ import { Geolocation, type Position } from '@capacitor/geolocation';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { ALARM_CHANNEL_ID, ensureAlarmChannel } from './notificationService';
 import { reverseGeocodeCity } from './geocodingService';
+import { getTaskGeoTarget, hasStoredTaskGeoTarget, type ConfirmedGeoTarget } from './taskGeoTarget';
 import { LIEUX_ALGERIE } from '../data/wilayas';
 import type { ActiviteType, Lieu, Tache } from '../types/models';
 import { speakText } from '../utils/speech';
@@ -183,7 +184,14 @@ function normalize(str: string): string {
   return str
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+/** Une destination précise prévaut sur la wilaya, jamais les deux. */
+function taskTargetsPlace(task: Tache, normLieu: string): boolean {
+  const explicitDestination = normalize(task.lieu_personnalise || '');
+  return (explicitDestination || normalize(task.lieu_wilaya || '')) === normLieu;
 }
 
 class GeoRadarService {
@@ -326,10 +334,20 @@ class GeoRadarService {
       }
     }
 
-    this.lastPosition = { lat, lon, ts: now };
-
     const speedKmh = Math.round(speedMs * 3.6);
     const radiusMeters = computeAdaptiveRadiusMeters(speedKmh);
+
+    // Un fix dont l'incertitude dépasse le rayon ne prouve pas la proximité.
+    // Ne pas enregistrer un fix rejeté : il fausserait la vitesse/cap du suivant.
+    const accuracy = pos.coords.accuracy;
+    if (
+      !Number.isFinite(lat) || Math.abs(lat) > 90 ||
+      !Number.isFinite(lon) || Math.abs(lon) > 180 ||
+      !Number.isFinite(radiusMeters) ||
+      !Number.isFinite(accuracy) || accuracy < 0 || accuracy > radiusMeters
+    ) return;
+
+    this.lastPosition = { lat, lon, ts: now };
 
     // Ville la plus proche pour mise à jour discrète de la barre d'état
     let nearest: Lieu | null = null;
@@ -360,6 +378,47 @@ class GeoRadarService {
     const pendingTasks = taches.filter((t) => t.statut === 'a_faire');
     if (pendingTasks.length === 0) return;
 
+    // Cibles explicites de tâche : le point GPS confirmé est indépendant du
+    // géocodage approximatif et disponible sur cet appareil sans Internet.
+    const preciseGroups = new Map<string, { target: ConfirmedGeoTarget; tasks: Tache[] }>();
+    const preciseTaskIds = new Set<string>();
+    for (const task of pendingTasks) {
+      const target = getTaskGeoTarget(task);
+      // Même un point invalide enregistré bloque le fallback administratif.
+      if (target || hasStoredTaskGeoTarget(task)) preciseTaskIds.add(task.id);
+      if (!target) continue;
+      const key = JSON.stringify(['pin', normalize(target.name), normalize(target.wilaya), target.latitude, target.longitude]);
+      const group = preciseGroups.get(key);
+      if (group) {
+        group.tasks.push(task);
+        // Pour un même point, appliquer l'incertitude la plus conservatrice.
+        if (target.accuracyMeters > group.target.accuracyMeters) group.target = target;
+      } else {
+        preciseGroups.set(key, { target, tasks: [task] });
+      }
+    }
+    for (const [key, { target, tasks }] of preciseGroups) {
+      const dist = haversineDistanceMeters(lat, lon, target.latitude, target.longitude);
+      // Les deux incertitudes sont prises en compte, pas seulement la distance affichée.
+      if (dist + accuracy + target.accuracyMeters > radiusMeters) continue;
+      if (speedKmh >= 12 && headingDeg !== null && dist > accuracy + target.accuracyMeters) {
+        const bearing = computeBearingDegrees(lat, lon, target.latitude, target.longitude);
+        if (angleDiffDegrees(headingDeg, bearing) > 60) continue;
+      }
+      const lastNotified = this.lastAlertByCity.get(key) ?? 0;
+      if (now - lastNotified < this.COOLDOWN_MS) continue;
+      this.lastAlertByCity.set(key, now);
+      onAlert(await this.dispatchAlert(
+        target.name,
+        Math.round(dist),
+        speedKmh,
+        radiusMeters,
+        tasks.slice(0, 3),
+        false,
+      ));
+      return;
+    }
+
     for (const lieu of LIEUX_ALGERIE) {
       const dist = haversineDistanceMeters(lat, lon, lieu.latitude, lieu.longitude);
       if (dist > radiusMeters) continue;
@@ -374,11 +433,7 @@ class GeoRadarService {
 
       const normLieu = normalize(lieu.nom);
       const matchingTasks = pendingTasks
-        .filter(
-          (t) =>
-            normalize(t.lieu_personnalise) === normLieu ||
-            normalize(t.lieu_wilaya) === normLieu,
-        )
+        .filter((t) => !preciseTaskIds.has(t.id) && taskTargetsPlace(t, normLieu))
         .slice(0, 3); // Briefing d'approche limité aux 3 tâches prioritaires
 
       if (matchingTasks.length === 0) continue;
@@ -416,8 +471,7 @@ class GeoRadarService {
       .filter(
         (t) =>
           t.statut === 'a_faire' &&
-          (normalize(t.lieu_personnalise) === normTarget ||
-            normalize(t.lieu_wilaya) === normTarget),
+          taskTargetsPlace(t, normTarget),
       )
       .slice(0, 3);
 

@@ -5,6 +5,8 @@ import {
   type SQLiteDBConnection,
 } from '@capacitor-community/sqlite';
 import { CREATE_TABLES_SQL, DB_NAME } from './schema';
+import { SNAPSHOT_SQL, RECOVERY_SIDECARS_SQL, type Source, type Stage } from '../services/fmBackup/am-native-backup.mjs';
+import { forgetTaskGeoTarget, invalidateChangedTaskGeoTarget } from '../services/taskGeoTarget';
 import { LIEUX_ALGERIE } from '../data/wilayas';
 import { buildSeedTaches } from '../data/seedTasks';
 import { addDaysIso, getEndOfMonthIso, getJourSemaineFromIso, toIsoDate } from '../utils/dates';
@@ -121,6 +123,49 @@ class OfflineDatabaseService {
 
   getStorageEngine(): StorageEngine {
     return this.engine;
+  }
+
+  // TEST AM SQLite only; invoked through the sandbox-qualified native document bridge.
+  nativeBackupSource(): Source {
+    const conn = this.sqliteDb;
+    if (!conn || this.engine !== 'sqlite' || !this.initialized) throw Error('SQLite natif requis.');
+    return {engine:'sqlite',storage:localStorage,query:async(sql)=>{
+      if (sql!==SNAPSHOT_SQL && !/^PRAGMA table_info\((taches|lieux|remarques|file_audio)\)$/.test(sql)) throw Error('Lecture non autorisée.');
+      return conn.query(sql);
+    }};
+  }
+
+  async createNativeRecoveryStage(name: string): Promise<Stage> {
+    const manager=this.sqliteConnection;
+    if (!manager || this.engine!=='sqlite' || !/^fm_am_recovery_[0-9a-f]{32}$/.test(name) || name===DB_NAME) throw Error('Destination non valide.');
+    if ((await manager.isDatabase(name)).result || (await manager.isConnection(name,false)).result) throw Error('Destination préexistante.');
+    let conn=await manager.createConnection(name,false,'no-encryption',1,false);
+    try { await conn.open(); } catch(e) {
+      try { await manager.closeConnection(name,false); } catch { /* not verified */ }
+      throw e;
+    }
+    return {
+      name,
+      query:sql=>conn.query(sql),
+      begin:()=>conn.beginTransaction(),
+      initialize:()=>conn.execute(CREATE_TABLES_SQL+RECOVERY_SIDECARS_SQL,false),
+      run:(sql,values)=>conn.run(sql,values,false),
+      commit:()=>conn.commitTransaction(),
+      rollback:()=>conn.rollbackTransaction(),
+      reopen:async()=>{
+        await manager.closeConnection(name,false);
+        conn=await manager.createConnection(name,false,'no-encryption',1,false);
+        await conn.open();
+      },
+      finish:async()=>{
+        // TEST only: erase the independent database after readback, not the active DB.
+        // Never report success until removal of this generated name is confirmed.
+        try { await conn.delete(); } finally {
+          if ((await manager.isConnection(name,false)).result) await manager.closeConnection(name,false);
+        }
+        if ((await manager.isDatabase(name)).result) throw Error('Nettoyage de la copie de récupération non confirmé.');
+      }
+    };
   }
 
   // -------------------- SQLITE (ANDROID / IOS) --------------------
@@ -440,6 +485,7 @@ class OfflineDatabaseService {
       );
       this.lsSetAll('taches', all);
     }
+    invalidateChangedTaskGeoTarget(normalized);
     this.markBackupDone();
   }
 
@@ -522,6 +568,7 @@ class OfflineDatabaseService {
     if (this.engine === 'sqlite' && this.sqliteDb) {
       for (const id of ids) {
         await this.sqliteDb.run('DELETE FROM taches WHERE id = ?;', [id]);
+        forgetTaskGeoTarget(id);
       }
       this.markBackupDone();
       return this.getTaches();
@@ -530,6 +577,7 @@ class OfflineDatabaseService {
     if (this.engine === 'indexeddb' && this.idb) {
       for (const id of ids) {
         await this.idbDelete('taches', id);
+        forgetTaskGeoTarget(id);
       }
       this.markBackupDone();
       return this.getTaches();
@@ -537,6 +585,7 @@ class OfflineDatabaseService {
 
     const remaining = this.lsGetAll<Tache>('taches').filter((t) => !idSet.has(t.id));
     this.lsSetAll('taches', remaining);
+    for (const id of ids) forgetTaskGeoTarget(id);
     this.markBackupDone();
     return remaining;
   }

@@ -1,0 +1,82 @@
+name: FM AM SQLite TEST APK - artifacts only
+on:
+  push:
+    branches:
+      - test/fm-apk-sim-am-001
+permissions:
+  contents: read
+jobs:
+  compile-test-apks:
+    if: github.ref == 'refs/heads/test/fm-apk-sim-am-001'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Guard isolated branch and exact lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find .github/workflows -maxdepth 1 -type f | wc -l)" = 1
+          echo '3c179e1eff152e258139ca577fe78ffb7878d9078d8278eca3ef7ace3babf256  package-lock.json' | sha256sum -c
+          grep -q 'applicationId "com.assistant.memoire.fmtest.c8"' android/app/build.gradle
+          grep -q 'android.permission.INTERNET" tools:node="remove"' android/app/src/main/AndroidManifest.xml
+          grep -q 'android:allowBackup="false"' android/app/src/main/AndroidManifest.xml
+          test ! -f android/app/google-services.json
+          test -s "${ANDROID_HOME:?SDK preinstalled}/licenses/android-sdk-license"
+          # Use the runner's existing SDK licence; fail if not previously acquired.
+          sdkmanager 'platforms;android-34' 'build-tools;34.0.0' </dev/null
+      - name: Exact dependencies and web compilation
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm run typecheck
+          npx --no-install cap sync android
+      - name: Assemble debug application and Android instrumentation
+        working-directory: android
+        run: |
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Verify package, permissions, manifest, signatures and asset hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p fm-artifacts
+          cp android/app/build/outputs/apk/debug/app-debug.apk fm-artifacts/AM-TEST-C9.apk
+          cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk fm-artifacts/AM-TEST-C9-ANDROIDTEST.apk
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          "$BT/aapt" dump badging fm-artifacts/AM-TEST-C9.apk > fm-artifacts/badging.txt
+          grep -q "package: name='com.assistant.memoire.fmtest.c8'" fm-artifacts/badging.txt
+          "$BT/aapt" dump permissions fm-artifacts/AM-TEST-C9.apk > fm-artifacts/permissions.txt
+          if grep -q 'android.permission.INTERNET' fm-artifacts/permissions.txt; then echo 'REFUS: Internet permission present'; exit 1; fi
+          "$BT/aapt" dump xmltree fm-artifacts/AM-TEST-C9.apk AndroidManifest.xml > fm-artifacts/manifest.txt
+          grep -q 'android:allowBackup.*(type 0x12)0x0' fm-artifacts/manifest.txt
+          "$BT/aapt" dump badging fm-artifacts/AM-TEST-C9-ANDROIDTEST.apk > fm-artifacts/badging-test.txt
+          grep -q "package: name='com.assistant.memoire.fmtest.c8.test'" fm-artifacts/badging-test.txt
+          "$BT/apksigner" verify --verbose --print-certs fm-artifacts/AM-TEST-C9.apk > fm-artifacts/signature-app.txt
+          "$BT/apksigner" verify --verbose --print-certs fm-artifacts/AM-TEST-C9-ANDROIDTEST.apk > fm-artifacts/signature-test.txt
+          (cd dist && find . -type f -print0 | sort -z | xargs -0 sha256sum) > fm-artifacts/web-assets.sha256
+          python - <<'PY'
+          import hashlib, zipfile, pathlib
+          z=zipfile.ZipFile('fm-artifacts/AM-TEST-C9.apk')
+          for f in pathlib.Path('dist').rglob('*'):
+              if f.is_file():
+                  name='assets/public/'+str(f.relative_to('dist'))
+                  assert hashlib.sha256(z.read(name)).digest()==hashlib.sha256(f.read_bytes()).digest(),name
+          PY
+          (cd fm-artifacts && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AM-TEST-C9-ISOLATED-APKS
+          path: fm-artifacts/
+          retention-days: 3
+          if-no-files-found: error

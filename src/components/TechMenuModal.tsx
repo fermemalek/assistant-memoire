@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   BellRing,
   Cloud,
-  Download,
   KeyRound,
   Navigation,
   Printer,
@@ -19,7 +18,6 @@ import {
 } from '../services/configService';
 import {
   BACKUP_EMAIL_SUBJECT,
-  downloadManualEncryptedBackup,
   ensureRecoveryKey,
   markRecoveryKeyPrinted,
   runDailyEncryptedBackup,
@@ -27,6 +25,9 @@ import {
 import { playRingtoneA, playRingtoneB } from '../services/geoRadarService';
 import { getLastSyncLabel } from '../services/supabaseSync';
 import { APP_VERSION } from '../version';
+import { LocalBackupPanel } from './LocalBackupPanel';
+import { NativeBackupPanel } from './NativeBackupPanel';
+import { Capacitor } from '@capacitor/core';
 
 interface TechMenuModalProps {
   isOpen: boolean;
@@ -154,24 +155,6 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
     } catch (err) {
       notify(
         `Erreur de sauvegarde : ${err instanceof Error ? err.message : 'échec local'}`,
-        true,
-      );
-    } finally {
-      setIsBusyBackup(false);
-    }
-  };
-
-  const handleManualExport = async () => {
-    setIsBusyBackup(true);
-    try {
-      const res = await downloadManualEncryptedBackup();
-      if (res.ok) {
-        onBackupCompleted('Sauvegarde quotidienne OK');
-      }
-      notify(res.message, !res.ok && res.method === 'error');
-    } catch (err) {
-      notify(
-        `Erreur d’export : ${err instanceof Error ? err.message : 'impossible sur cet appareil'}`,
         true,
       );
     } finally {
@@ -309,11 +292,13 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
             </div>
           </section>
 
-          {/* 2. Sauvegarde Quotidienne Chiffrée AES-GCM */}
+          {Capacitor.isNativePlatform() ? <NativeBackupPanel /> : <LocalBackupPanel />}
+
+          {/* Legacy backup remains unchanged, separately labelled partial. */}
           <section className="space-y-3 rounded-2xl bg-white p-4 shadow-card">
-            <h3 className="font-bold text-[#0F2537]">2. Sauvegarde Chiffrée (AES-GCM)</h3>
+            <h3 className="font-bold text-[#0F2537]">2. Ancienne sauvegarde quotidienne (partielle)</h3>
             <p className="text-xs text-[#636E72]">
-              Objet fixe : <span className="font-semibold text-[#2D3436]">{BACKUP_EMAIL_SUBJECT}</span>
+              Ancien format : sans GPS, sans audio intégrés ni liste de lieux complète. Objet fixe : <span className="font-semibold text-[#2D3436]">{BACKUP_EMAIL_SUBJECT}</span>
             </p>
 
             <label className="block space-y-1">
@@ -373,17 +358,9 @@ export const TechMenuModal: React.FC<TechMenuModalProps> = ({
                 onClick={handleRunBackupNow}
                 className="rounded-xl bg-[#2E7D32] px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"
               >
-                {isBusyBackup ? 'Chiffrement…' : 'Sauvegarder maintenant'}
+                {isBusyBackup ? 'Chiffrement…' : 'Ancienne sauvegarde quotidienne'}
               </button>
-              <button
-                type="button"
-                disabled={isBusyBackup}
-                onClick={handleManualExport}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#EAEAE6] px-3 py-2 text-xs font-semibold text-[#2D3436] disabled:opacity-60"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export .enc.json
-              </button>
+
             </div>
           </section>
 

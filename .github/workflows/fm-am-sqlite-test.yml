@@ -33,7 +33,13 @@ jobs:
           test ! -f android/app/google-services.json
           test -s "${ANDROID_HOME:?SDK preinstalled}/licenses/android-sdk-license"
           # Use the runner's existing SDK licence; fail if not previously acquired.
-          sdkmanager 'platforms;android-34' 'build-tools;34.0.0' </dev/null
+          if ! test -f "$ANDROID_HOME/platforms/android-34/android.jar"; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            test -x "$SDKMANAGER"
+            "$SDKMANAGER" 'platforms;android-34' </dev/null
+          fi
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
       - name: Exact dependencies and web compilation
         run: |
           npm ci --no-audit --no-fund
@@ -53,7 +59,7 @@ jobs:
           mkdir -p fm-artifacts
           cp android/app/build/outputs/apk/debug/app-debug.apk fm-artifacts/AM-TEST-C9.apk
           cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk fm-artifacts/AM-TEST-C9-ANDROIDTEST.apk
-          BT="$ANDROID_HOME/build-tools/34.0.0"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/aapt" dump badging fm-artifacts/AM-TEST-C9.apk > fm-artifacts/badging.txt
           grep -q "package: name='com.assistant.memoire.fmtest.c8'" fm-artifacts/badging.txt
           "$BT/aapt" dump permissions fm-artifacts/AM-TEST-C9.apk > fm-artifacts/permissions.txt

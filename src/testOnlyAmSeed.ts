@@ -8,13 +8,19 @@ type Snapshot=Record<'taches'|'lieux'|'remarques'|'file_audio'|'gps_targets'|'we
 declare global { interface Window { __fmAmTestSeed?:()=>Promise<string> } }
 export function installAmTestSeed(){
  if(!Capacitor.isNativePlatform()||Capacitor.getPlatform()!=='android')return;
+ // Force three concurrent cold startup calls before React mounts; the App and
+ // network watcher may add more. All must share one native initialization.
+ const starts=[dbService.init(),dbService.init(),dbService.init()];
+ const sameFlight=starts.every(p=>p===starts[0]);
+ const startup=Promise.all(starts).then(engines=>({engines,error:null}),e=>({engines:[],error:String(e)}));
  window.__fmAmTestSeed=async()=>{
   let stage='qualification';
   try{
    if(!Capacitor.isPluginAvailable('FmBackupDocuments')||(await guard.qualification()).status!=='test-sandbox')throw Error('Package TEST refusé');
    stage='moteur';
+   const result=await startup;
    const engine=dbService.getStorageEngine();
-   if(engine!=='sqlite')throw Error('Moteur '+engine+' (SQLite obligatoire, pas de repli)');
+   if(!sameFlight||result.error||result.engines.length!==3||result.engines.some(e=>e!=='sqlite')||engine!=='sqlite')throw Error('Initialisation concurrente: '+JSON.stringify(result)+'; moteur '+engine+'; natif '+(dbService.getNativeInitDiagnostic()??'aucune erreur native'));
    stage='lecture initiale';
    const before=await nativeSnapshot(dbService.nativeBackupSource()) as Snapshot;
    const counts=Object.fromEntries(Object.entries(before).map(([k,v])=>[k,v.length]));

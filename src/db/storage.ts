@@ -92,10 +92,23 @@ class OfflineDatabaseService {
   private sqliteDb: SQLiteDBConnection | null = null;
   private idb: IDBDatabase | null = null;
   private initialized = false;
+  private initInFlight: Promise<StorageEngine> | null = null;
+  private nativeInitError: string | null = null;
 
-  async init(): Promise<StorageEngine> {
-    if (this.initialized) return this.engine;
+  // Shared startup: network watcher, App and concurrent readers must never create
+  // separate SQLiteConnection managers or close a connection that another startup uses.
+  init(): Promise<StorageEngine> {
+    if (this.initialized) return Promise.resolve(this.engine);
+    if (this.initInFlight) return this.initInFlight;
+    const flight = Promise.resolve().then(() => this.initializeOnce());
+    this.initInFlight = flight;
+    const clear = () => { if (this.initInFlight === flight) this.initInFlight = null; };
+    void flight.then(clear, clear);
+    return flight;
+  }
 
+  private async initializeOnce(): Promise<StorageEngine> {
+    this.nativeInitError = null;
     if (Capacitor.isNativePlatform()) {
       try {
         await this.initSQLite();
@@ -103,6 +116,7 @@ class OfflineDatabaseService {
         this.initialized = true;
         return this.engine;
       } catch (err) {
+        this.nativeInitError = err instanceof Error ? err.message : String(err);
         console.warn('[DB] SQLite natif indisponible, repli vers IndexedDB:', err);
       }
     }
@@ -120,6 +134,8 @@ class OfflineDatabaseService {
     this.markBackupDone();
     return this.engine;
   }
+
+  getNativeInitDiagnostic(): string | null { return this.nativeInitError; }
 
   getStorageEngine(): StorageEngine {
     return this.engine;

@@ -16,6 +16,8 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // C14 recovery-only instrumentation; C12 original tests remain in tree.
+    sourceSets { androidTest.java.srcDirs = ['src/recoveryAndroidTest/java'] }
     buildTypes {
         release {
             minifyEnabled false

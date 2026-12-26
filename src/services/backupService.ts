@@ -1,3 +1,4 @@
+import { assertProfileWritable,isRecoveryPreview } from './profileRouter.TEST';
 import { dbService } from '../db/storage';
 import { loadTechConfig } from './configService';
 
@@ -62,6 +63,7 @@ function generateHumanRecoveryKey(): string {
  * Récupère ou génère au premier démarrage la clé de récupération papier unique.
  */
 export function ensureRecoveryKey(): { key: string; isFirstDisplay: boolean } {
+  assertProfileWritable();
   let key = localStorage.getItem(RECOVERY_KEY_STORAGE);
   if (!key) {
     key = generateHumanRecoveryKey();
@@ -72,6 +74,7 @@ export function ensureRecoveryKey(): { key: string; isFirstDisplay: boolean } {
 }
 
 export function markRecoveryKeyPrinted(): void {
+  assertProfileWritable();
   localStorage.setItem(RECOVERY_SHOWN_STORAGE, 'true');
 }
 
@@ -149,6 +152,7 @@ export async function buildEncryptedBackup(): Promise<EncryptedBackupEnvelope> {
  * Exécute la sauvegarde chiffrée quotidienne (webhook e-mail si configuré, sinon chiffrement local persistant).
  */
 export async function runDailyEncryptedBackup(force = false): Promise<BackupRunResult> {
+  if(isRecoveryPreview())return {ok:false,sentViaWebhook:false,timestamp:new Date().toISOString(),badgeLabel:'Récupération lecture seule',message:'Sauvegarde automatique bloquée'};
   const today = new Date().toISOString().slice(0, 10);
   const lastDay = localStorage.getItem(LAST_DAILY_BACKUP_DAY);
 

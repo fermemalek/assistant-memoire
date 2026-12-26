@@ -118,7 +118,7 @@ export async function restoreIndependent(text,password,preview,consent,createFre
   await stage.reopen();
   if(canonical(await readStage(stage))!==canonical(payload.sections))fail('Relecture SQLite différente après réouverture');
   complete=true;
-  return {status:'staged-not-adopted',name:id,counts:container.manifest.counts};
+  return {status:'staged-not-adopted',name:id,counts:container.manifest.counts,logicalSha256:await digest(canonical(payload.sections))};
  }catch(e){
   if(!committed){try{await stage.rollback()}catch{}}
   throw Error('Récupération indépendante non confirmée ; aucune adoption. '+(e instanceof Error?e.message:'Erreur'));

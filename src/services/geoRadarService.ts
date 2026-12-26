@@ -1,3 +1,4 @@
+import { isRecoveryPreview } from './profileRouter.TEST';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation, type Position } from '@capacitor/geolocation';
 import { LocalNotifications } from '@capacitor/local-notifications';
@@ -212,6 +213,7 @@ class GeoRadarService {
     wilaya: string;
     fromGps: boolean;
   } | null> {
+    if(isRecoveryPreview())return null;
     try {
       if (Capacitor.isNativePlatform()) {
         await Geolocation.requestPermissions();
@@ -276,6 +278,7 @@ class GeoRadarService {
     onCityDetected: (cityName: string) => void,
     onAlert: (alert: GeoAlertEvent) => void,
   ): Promise<void> {
+    if(isRecoveryPreview())return;
     if (this.watchId) return;
 
     try {

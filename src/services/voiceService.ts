@@ -1,3 +1,4 @@
+import { assertProfileWritable,isRecoveryPreview } from './profileRouter.TEST';
 import { Network } from '@capacitor/network';
 import { dbService } from '../db/storage';
 import { routeToAI, type ExtractedTaskPayload } from './aiRouter';
@@ -90,6 +91,7 @@ class VoiceService {
   private networkUnsubscribe: (() => Promise<void>) | null = null;
 
   async startRecording(): Promise<{ hasHardwareMic: boolean }> {
+    assertProfileWritable();
     if (this.isRecording) return { hasHardwareMic: Boolean(this.mediaRecorder) };
 
     this.audioChunks = [];
@@ -165,6 +167,7 @@ class VoiceService {
     manualFallbackText?: string,
     targetDateIso?: string,
   ): Promise<VoiceStopResult> {
+    assertProfileWritable();
     const durationMs = Math.max(600, Date.now() - this.startTimestamp);
     this.isRecording = false;
 
@@ -276,6 +279,7 @@ class VoiceService {
     fallbackCity: string,
     onTaskCreated: (task: Tache) => void,
   ): Promise<number> {
+    if(isRecoveryPreview())return 0;
     const online = await this.isNetworkConnected();
     if (!online) return 0;
 
@@ -322,6 +326,7 @@ class VoiceService {
   async startNetworkWatcher(
     onStatusChange: (connected: boolean, connectionType: string) => void,
   ): Promise<void> {
+    if(isRecoveryPreview())return;
     try {
       const initial = await Network.getStatus();
       onStatusChange(initial.connected, initial.connectionType);

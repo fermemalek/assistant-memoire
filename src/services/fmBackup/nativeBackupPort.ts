@@ -1,4 +1,5 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
+import {PREVIEW_BOOT_KEY,requestPreviewNextColdStart,assertProfileWritable} from '../profileRouter.TEST';
 import {dbService} from '../../db/storage';
 import {exportNative,inspectNative,restoreIndependent,nativeSnapshot,MAX_WIRE,type Preview} from './am-native-backup.mjs';
 interface DocumentPort {
@@ -10,6 +11,7 @@ const documents=registerPlugin<DocumentPort>('FmBackupDocuments');
 async function qualify(){
  if(!Capacitor.isNativePlatform()||Capacitor.getPlatform()!=='android'||!Capacitor.isPluginAvailable('FmBackupDocuments')||(await documents.qualification()).status!=='test-sandbox')throw Error('Recette Android isolée non confirmée.');
 }
+export async function qualifyPreviewSandbox(){try{await qualify();return true}catch{return false}}
 export async function exportAndroid(pw:string,confirmation:string,consent:boolean){
  await qualify();
  const text=await exportNative(dbService.nativeBackupSource(),pw,confirmation,consent);
@@ -34,5 +36,17 @@ export async function testRestoreAndroid(text:string,pw:string,preview:Preview,c
  const before=JSON.stringify(await nativeSnapshot(source));
  const result=await restoreIndependent(text,pw,preview,consent,id=>dbService.createNativeRecoveryStage(id));
  if(before!==JSON.stringify(await nativeSnapshot(source)))throw Error('Source modifiée pendant la recette : résultat non confirmé.');
+ return result;
+}
+
+// TEST-only: retain a verified independent copy for cold read-only viewing, not adoption.
+export async function prepareReadOnlyAndroid(text:string,pw:string,preview:Preview,consent:boolean){
+ await qualify();assertProfileWritable();
+ if(consent!==true)throw Error('Confirmation explicite requise');
+ if(localStorage.getItem(PREVIEW_BOOT_KEY)!==null)throw Error('Aperçu déjà demandé');
+ const source=dbService.nativeBackupSource(),before=JSON.stringify(await nativeSnapshot(source));
+ const result=await restoreIndependent(text,pw,preview,true,id=>dbService.createNativeRecoveryStage(id,true));
+ if(before!==JSON.stringify(await nativeSnapshot(source)))throw Error('Source modifiée : aucune demande de bascule');
+ await requestPreviewNextColdStart({version:1,mode:'read-only-preview',profileId:'AM-FICTIF-ROUTE-002',stageName:result.name,logicalSha256:result.logicalSha256,archiveSha256:preview.digest},qualifyPreviewSandbox);
  return result;
 }

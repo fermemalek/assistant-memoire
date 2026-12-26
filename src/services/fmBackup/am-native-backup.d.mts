@@ -8,4 +8,4 @@ export interface Preview {digest:string;payloadDigest:string;counts:Record<strin
 export function nativeSnapshot(source:Source):Promise<unknown>;
 export function exportNative(source:Source,password:string,confirmation:string,consent:boolean):Promise<string>;
 export function inspectNative(text:string,password:string,consent:boolean):Promise<Preview>;
-export function restoreIndependent(text:string,password:string,preview:Preview,consent:boolean,createFreshStage:(id:string)=>Promise<Stage>):Promise<{status:'staged-not-adopted';name:string;counts:Record<string,number>}>;
+export function restoreIndependent(text:string,password:string,preview:Preview,consent:boolean,createFreshStage:(id:string)=>Promise<Stage>):Promise<{status:'staged-not-adopted';name:string;counts:Record<string,number>;logicalSha256:string}>;

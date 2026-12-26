@@ -5,7 +5,9 @@ import {
   type SQLiteDBConnection,
 } from '@capacitor-community/sqlite';
 import { CREATE_TABLES_SQL, DB_NAME } from './schema';
-import { SNAPSHOT_SQL, RECOVERY_SIDECARS_SQL, type Source, type Stage } from '../services/fmBackup/am-native-backup.mjs';
+import { SNAPSHOT_SQL, RECOVERY_SIDECARS_SQL, nativeSnapshot, type Source, type Stage } from '../services/fmBackup/am-native-backup.mjs';
+import { lockProfileRoute, isRecoveryPreview, assertProfileWritable, installReadOnlySidecars, profileStorage } from '../services/profileRouter.TEST';
+import { canonical } from '../services/fmBackup/am-validation.mjs';
 import { forgetTaskGeoTarget, invalidateChangedTaskGeoTarget } from '../services/taskGeoTarget';
 import { LIEUX_ALGERIE } from '../data/wilayas';
 import { buildSeedTaches } from '../data/seedTasks';
@@ -109,6 +111,8 @@ class OfflineDatabaseService {
 
   private async initializeOnce(): Promise<StorageEngine> {
     this.nativeInitError = null;
+    lockProfileRoute();
+    if(isRecoveryPreview()&&!Capacitor.isNativePlatform())throw Error('SQLite natif requis en récupération');
     if (Capacitor.isNativePlatform()) {
       try {
         await this.initSQLite();
@@ -117,6 +121,7 @@ class OfflineDatabaseService {
         return this.engine;
       } catch (err) {
         this.nativeInitError = err instanceof Error ? err.message : String(err);
+        if(isRecoveryPreview())throw Error('Profil de récupération refusé; aucun repli: '+this.nativeInitError);
         console.warn('[DB] SQLite natif indisponible, repli vers IndexedDB:', err);
       }
     }
@@ -145,13 +150,14 @@ class OfflineDatabaseService {
   nativeBackupSource(): Source {
     const conn = this.sqliteDb;
     if (!conn || this.engine !== 'sqlite' || !this.initialized) throw Error('SQLite natif requis.');
-    return {engine:'sqlite',storage:localStorage,query:async(sql)=>{
+    return {engine:'sqlite',storage:profileStorage(),query:async(sql)=>{
       if (sql!==SNAPSHOT_SQL && !/^PRAGMA table_info\((taches|lieux|remarques|file_audio)\)$/.test(sql)) throw Error('Lecture non autorisée.');
       return conn.query(sql);
     }};
   }
 
-  async createNativeRecoveryStage(name: string): Promise<Stage> {
+  async createNativeRecoveryStage(name: string, retainForPreview=false): Promise<Stage> {
+    assertProfileWritable();
     const manager=this.sqliteConnection;
     if (!manager || this.engine!=='sqlite' || !/^fm_am_recovery_[0-9a-f]{32}$/.test(name) || name===DB_NAME) throw Error('Destination non valide.');
     if ((await manager.isDatabase(name)).result || (await manager.isConnection(name,false)).result) throw Error('Destination préexistante.');
@@ -173,7 +179,12 @@ class OfflineDatabaseService {
         conn=await manager.createConnection(name,false,'no-encryption',1,false);
         await conn.open();
       },
-      finish:async()=>{
+      finish:async(ok)=>{
+        if(ok&&retainForPreview){
+          await manager.closeConnection(name,false);
+          if(!(await manager.isDatabase(name)).result)throw Error('Copie de récupération non retrouvée.');
+          return;
+        }
         // TEST only: erase the independent database after readback, not the active DB.
         // Never report success until removal of this generated name is confirmed.
         try { await conn.delete(); } finally {
@@ -197,6 +208,22 @@ class OfflineDatabaseService {
 
   private async initSQLite(): Promise<void> {
     this.sqliteConnection = new SQLiteConnection(CapacitorSQLite);
+    const selected=lockProfileRoute();
+    if(selected.kind==='recovery'){
+      // Strictly existing read-only connection. No seed, schema ALTER/CREATE or IDB fallback.
+      if(!(await this.sqliteConnection.isDatabase(selected.name)).result)throw Error('Base staging absente');
+      const ret=await this.sqliteConnection.checkConnectionsConsistency();
+      const exists=(await this.sqliteConnection.isConnection(selected.name,true)).result;
+      this.sqliteDb=ret.result&&exists?await this.sqliteConnection.retrieveConnection(selected.name,true):await this.sqliteConnection.createConnection(selected.name,false,'no-encryption',1,true);
+      await this.sqliteDb.open();
+      const side=await this.sqliteDb.query('SELECT key,value FROM fm_am_recovery_sidecars');
+      installReadOnlySidecars(side.values);
+      const data=await nativeSnapshot({engine:'sqlite',query:q=>this.sqliteDb!.query(q),storage:profileStorage()});
+      const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(data)))),b=>b.toString(16).padStart(2,'0')).join('');
+      if(sha!==selected.request.logicalSha256)throw Error('Empreinte staging différente');
+      return;
+    }
+
     const ret = await this.sqliteConnection.checkConnectionsConsistency();
     const isConn = (await this.sqliteConnection.isConnection(DB_NAME, false)).result;
 
@@ -414,6 +441,7 @@ class OfflineDatabaseService {
   }
 
   async addTache(tache: Tache): Promise<void> {
+    assertProfileWritable();
     await this.init();
     const isDaily = tache.frequence === 'quotidien';
     const startDate = tache.date_debut ?? tache.date;
@@ -458,6 +486,7 @@ class OfflineDatabaseService {
   }
 
   async updateTache(tache: Tache): Promise<void> {
+    assertProfileWritable();
     await this.init();
     const isDaily = tache.frequence === 'quotidien';
     const startDate = tache.date_debut ?? tache.date;
@@ -506,6 +535,7 @@ class OfflineDatabaseService {
   }
 
   async updateTacheStatut(id: string, statut: StatutTache): Promise<void> {
+    assertProfileWritable();
     await this.init();
     if (this.engine === 'sqlite' && this.sqliteDb) {
       await this.sqliteDb.run('UPDATE taches SET statut = ? WHERE id = ?;', [statut, id]);
@@ -528,6 +558,7 @@ class OfflineDatabaseService {
    * Coche / décoche une tâche ou une routine quotidienne pour une date précise (sans effacer les jours suivants).
    */
   async toggleTacheDoneForDate(id: string, isoDate: string): Promise<Tache[]> {
+    assertProfileWritable();
     const all = await this.getTaches();
     const target = all.find((t) => t.id === id);
     if (!target) return all;
@@ -553,6 +584,7 @@ class OfflineDatabaseService {
   }
 
   async reporterTachesVersDemain(ids: string[]): Promise<Tache[]> {
+    assertProfileWritable();
     await this.init();
     const tomorrow = addDaysIso(toIsoDate(new Date()), 1);
     const tomorrowJour = getJourSemaineFromIso(tomorrow);
@@ -578,6 +610,7 @@ class OfflineDatabaseService {
   }
 
   async deleteTaches(ids: string[]): Promise<Tache[]> {
+    assertProfileWritable();
     await this.init();
     const idSet = new Set(ids);
 
@@ -639,6 +672,7 @@ class OfflineDatabaseService {
   }
 
   async addFileAudio(entry: FileAudio): Promise<void> {
+    assertProfileWritable();
     await this.init();
     if (this.engine === 'sqlite' && this.sqliteDb) {
       await this.sqliteDb.run(
@@ -671,6 +705,7 @@ class OfflineDatabaseService {
     statut: FileAudio['statut'],
     tacheId?: string | null,
   ): Promise<void> {
+    assertProfileWritable();
     await this.init();
     if (this.engine === 'sqlite' && this.sqliteDb) {
       await this.sqliteDb.run(
@@ -697,6 +732,7 @@ class OfflineDatabaseService {
   }
 
   async deleteFileAudio(id: string): Promise<FileAudio[]> {
+    assertProfileWritable();
     await this.init();
     if (this.engine === 'sqlite' && this.sqliteDb) {
       await this.sqliteDb.run('DELETE FROM file_audio WHERE id = ?;', [id]);
@@ -731,6 +767,7 @@ class OfflineDatabaseService {
   }
 
   async upsertRemarque(remarque: Remarque): Promise<void> {
+    assertProfileWritable();
     await this.init();
     if (this.engine === 'sqlite' && this.sqliteDb) {
       await this.sqliteDb.run(
@@ -748,6 +785,7 @@ class OfflineDatabaseService {
   }
 
   async deleteRemarques(ids: string[]): Promise<Remarque[]> {
+    assertProfileWritable();
     await this.init();
     const idSet = new Set(ids);
     if (this.engine === 'sqlite' && this.sqliteDb) {
@@ -770,6 +808,7 @@ class OfflineDatabaseService {
 
   /** Insère ou met à jour une tâche (utilisé par la synchronisation cloud). */
   async upsertTache(tache: Tache): Promise<void> {
+    assertProfileWritable();
     const all = await this.getTaches();
     if (all.some((t) => t.id === tache.id)) {
       await this.updateTache(tache);
@@ -779,6 +818,7 @@ class OfflineDatabaseService {
   }
 
   markBackupDone(): void {
+    if(isRecoveryPreview())return;
     try {
       localStorage.setItem(BACKUP_META_KEY, new Date().toISOString());
     } catch {

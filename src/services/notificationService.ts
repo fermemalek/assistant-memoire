@@ -1,3 +1,4 @@
+import { profileStorage, isRecoveryPreview } from './profileRouter.TEST';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { AlarmClock } from '../plugins/alarmClock';
@@ -76,7 +77,7 @@ function buildTriggerDate(isoDate: string, heure?: string): Date {
 
 function loadFiredWebKeys(): Record<string, number> {
   try {
-    const raw = localStorage.getItem(WEB_FIRED_STORAGE_KEY);
+    const raw = profileStorage().getItem(WEB_FIRED_STORAGE_KEY);
     return raw ? (JSON.parse(raw) as Record<string, number>) : {};
   } catch {
     return {};
@@ -91,7 +92,7 @@ function markFiredWebKey(key: string): void {
       if (ts < cutoff) delete map[k];
     }
     map[key] = Date.now();
-    localStorage.setItem(WEB_FIRED_STORAGE_KEY, JSON.stringify(map));
+    profileStorage().setItem(WEB_FIRED_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // Ignore quota
   }
@@ -159,6 +160,7 @@ function checkDueWebAlarms(): void {
 
 /** Crée (une fois) le canal Android à importance maximale : son + vibration + réveil de l'écran. */
 export async function ensureAlarmChannel(): Promise<void> {
+  if(isRecoveryPreview())return;
   if (!Capacitor.isNativePlatform()) return;
   try {
     await LocalNotifications.createChannel({
@@ -180,6 +182,7 @@ export async function requestNotificationPermissions(): Promise<{
   notificationsGranted: boolean;
   exactAlarmGranted: boolean;
 }> {
+  if(isRecoveryPreview())return {notificationsGranted:false,exactAlarmGranted:false};
   if (!Capacitor.isNativePlatform()) {
     const granted = await requestWebNotificationPermission();
     return { notificationsGranted: granted, exactAlarmGranted: true };
@@ -208,6 +211,7 @@ export async function requestNotificationPermissions(): Promise<{
 }
 
 export async function requestExactAlarmAccessOnce(): Promise<boolean> {
+  if(isRecoveryPreview())return false;
   if (!Capacitor.isNativePlatform()) return false;
   try {
     if (localStorage.getItem(EXACT_ALARM_ASKED_KEY) === 'true') return false;
@@ -224,6 +228,7 @@ export async function requestExactAlarmAccessOnce(): Promise<boolean> {
  * (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) pour immuniser l'APK contre ColorOS.
  */
 export async function requestBatteryExemptionOnFirstBoot(): Promise<boolean> {
+  if(isRecoveryPreview())return false;
   if (!Capacitor.isNativePlatform()) return false;
   try {
     if (localStorage.getItem(BATTERY_EXEMPTION_ASKED_KEY) === 'true') return false;
@@ -265,6 +270,7 @@ export async function syncAlarms(
   isRestMode: boolean,
   onWebPopup?: (popup: WebAlarmPopup) => void,
 ): Promise<AlarmSyncResult> {
+  if(isRecoveryPreview())throw Error('Aucune replanification en aperçu de récupération');
   if (!Capacitor.isNativePlatform()) {
     latestWebState = { taches, isRestMode, onPopup: onWebPopup };
     if (!webWatcherInterval) {
@@ -368,6 +374,7 @@ export async function syncAlarms(
 export async function sendTestAlarm(
   onWebPopup?: (popup: WebAlarmPopup) => void,
 ): Promise<boolean> {
+  if(isRecoveryPreview())return false;
   if (!Capacitor.isNativePlatform()) {
     const granted = await requestWebNotificationPermission();
     setTimeout(() => {

@@ -1,3 +1,4 @@
+import { isRecoveryPreview } from './profileRouter.TEST';
 import { dbService } from '../db/storage';
 import type { Remarque, Tache } from '../types/models';
 import { loadTechConfig } from './configService';
@@ -106,6 +107,7 @@ function normalizeUrl(raw: string): string {
 }
 
 export function isSupabaseConfigured(): boolean {
+  if(isRecoveryPreview())return false;
   const cfg = loadTechConfig();
   return Boolean(cfg.supabaseUrl.trim() && cfg.supabaseAnonKey.trim());
 }
@@ -374,6 +376,7 @@ async function runSync(forceFull = false): Promise<SyncResult> {
 
 /** Synchronise (une seule exécution à la fois). forceFull=true lit toute la table pour réaligner PC et Mobile. */
 export function syncWithSupabase(forceFull = false): Promise<SyncResult> {
+  if(isRecoveryPreview())return Promise.resolve({ok:false,configured:false,pulled:0,pushed:0,message:'Synchronisation bloquée en récupération lecture seule'});
   if (!syncInFlight) {
     syncInFlight = runSync(forceFull).finally(() => {
       syncInFlight = null;

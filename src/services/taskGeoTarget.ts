@@ -1,5 +1,6 @@
 // Les cibles précises sont locales à l'appareil. Jamais déduites du cache Nominatim,
 // ni ajoutées au payload Tache envoyé lors d'une synchronisation cloud.
+import { profileStorage,assertProfileWritable } from './profileRouter.TEST';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation, type Position } from '@capacitor/geolocation';
 import { LIEUX_ALGERIE } from '../data/wilayas';
@@ -76,6 +77,7 @@ function capturePosition(destination: Destination, position: Position, now: numb
 
 /** Appelée uniquement à la demande explicite de l'utilisateur, présent au lieu cible. */
 export async function captureTaskGeoPoint(destination: Destination): Promise<GeoCapture> {
+  assertProfileWritable();
   if (!normalizeDestination(destination.lieu_personnalise) || !normalizeDestination(destination.lieu_wilaya)) {
     throw new Error('Renseignez le lieu précis et sa wilaya avant le relevé GPS.');
   }
@@ -131,7 +133,7 @@ function decodeStored(value: string | null, task: TargetTask): ConfirmedGeoTarge
 /** Disponible hors réseau; ne consulte jamais le cache géographique approximatif. */
 export function getTaskGeoTarget(task: TargetTask): ConfirmedGeoTarget | null {
   try {
-    return decodeStored(localStorage.getItem(geoTargetStorageKey(task.id)), task);
+    return decodeStored(profileStorage().getItem(geoTargetStorageKey(task.id)), task);
   } catch {
     return null;
   }
@@ -140,16 +142,16 @@ export function getTaskGeoTarget(task: TargetTask): ConfirmedGeoTarget | null {
 /** Un point invalide déjà enregistré ne doit pas être remplacé silencieusement par
  * un centre administratif. Il doit être relevé de nouveau ou retiré. */
 export function hasStoredTaskGeoTarget(task: Pick<Tache, 'id'>): boolean {
-  try { return localStorage.getItem(geoTargetStorageKey(task.id)) !== null; } catch { return false; }
+  try { return profileStorage().getItem(geoTargetStorageKey(task.id)) !== null; } catch { return false; }
 }
 
 export function forgetTaskGeoTarget(taskId: string): void {
-  try { localStorage.removeItem(geoTargetStorageKey(taskId)); } catch { /* stockage indisponible */ }
+  try { profileStorage().removeItem(geoTargetStorageKey(taskId)); } catch { /* stockage indisponible */ }
 }
 
 export function invalidateChangedTaskGeoTarget(task: TargetTask): void {
   try {
-    const stored = localStorage.getItem(geoTargetStorageKey(task.id));
+    const stored = profileStorage().getItem(geoTargetStorageKey(task.id));
     if (!stored) return;
     const row = JSON.parse(stored) as { taskId?: unknown; target?: unknown };
     if (row.taskId === task.id && validConfirmation(row.target) && !sameGeoDestination(row.target, task)) {
@@ -174,7 +176,7 @@ export async function saveTaskWithGeoTarget(
     return;
   }
   const key = geoTargetStorageKey(task.id);
-  const previous = localStorage.getItem(key);
+  const previous = profileStorage().getItem(key);
   if (decision.mode === 'set' && (
     !validConfirmation(decision.target)
     || !sameGeoDestination(decision.target, task)
@@ -184,17 +186,17 @@ export async function saveTaskWithGeoTarget(
   }
   try {
     if (decision.mode === 'set') {
-      localStorage.setItem(key, JSON.stringify({ taskId: task.id, target: decision.target }));
+      profileStorage().setItem(key, JSON.stringify({ taskId: task.id, target: decision.target }));
       if (!getTaskGeoTarget(task)) throw new Error('Impossible de relire le point GPS enregistré.');
     } else {
-      localStorage.removeItem(key);
+      profileStorage().removeItem(key);
     }
     await saveTask();
   } catch (err) {
     // Ne jamais laisser une nouvelle cible rattachée à une tâche dont l'écriture a échoué.
     try {
-      if (previous !== null) localStorage.setItem(key, previous);
-      else localStorage.removeItem(key);
+      if (previous !== null) profileStorage().setItem(key, previous);
+      else profileStorage().removeItem(key);
     } catch {
       forgetTaskGeoTarget(task.id);
     }

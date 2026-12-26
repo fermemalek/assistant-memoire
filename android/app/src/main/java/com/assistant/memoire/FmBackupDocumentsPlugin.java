@@ -30,7 +30,7 @@ public class FmBackupDocumentsPlugin extends Plugin {
     private volatile byte[] pending;
     private static final String[] FIELDS={"format","version","algorithm","kdf","iterations","appId","schemaVersion","salt","nonce","ciphertext"};
     private static JSObject result(String status){JSObject out=new JSObject();out.put("status",status);return out;}
-    private boolean sandbox(){return "com.assistant.memoire.fmtest.c8".equals(getContext().getPackageName());}
+    private boolean sandbox(){return "com.assistant.memoire.fmtest.c15".equals(getContext().getPackageName());}
     @PluginMethod public void qualification(PluginCall call){if(!sandbox()){call.reject("Réservé à la recette AM.");return;}call.resolve(result("test-sandbox"));}
     private boolean begin(PluginCall call){if(!sandbox()){call.reject("Réservé à la recette AM.");return false;}if(!busy.compareAndSet(false,true)){call.reject("Sélection déjà en cours.");return false;}return true;}
     private static String utf8(byte[] data) throws Exception{return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data)).toString();}

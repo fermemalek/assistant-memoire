@@ -9,11 +9,17 @@ import { PREVIEW_BOOT_KEY, configureColdPreview, isRecoveryPreview, discardInval
 import { qualifyPreviewSandbox } from './services/fmBackup/nativeBackupPort';
 import { dbService } from './db/storage';
 import { RecoveryProfilePreview } from './components/RecoveryProfilePreview.TEST';
+import {installAmC15Probe} from './testOnlyAmAdoptionC15';
+import {trialBoot} from './services/fmBackup/nativeAdoptionTrial.TEST';
+import {ActiveAdoptionTrial} from './components/AdoptionTrial.TEST';
 import './index.css';
 
 const root=ReactDOM.createRoot(document.getElementById('root')!);
 async function boot(){
  try{
+  installAmC15Probe();
+  const trial=await trialBoot();
+  if(trial){root.render(<ActiveAdoptionTrial initial={trial}/>);return;}
   // TEST routing before any SQLite seed hook, App effects, sync, GPS, voice or alarms.
   await configureColdPreview(localStorage.getItem(PREVIEW_BOOT_KEY),qualifyPreviewSandbox);
   if(isRecoveryPreview()){

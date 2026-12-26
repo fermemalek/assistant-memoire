@@ -4,11 +4,11 @@ android {
     namespace "com.assistant.memoire"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.assistant.memoire.fmtest.c8"
+        applicationId "com.assistant.memoire.fmtest.c15"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 18
-        versionName "1.4.2-test-sqlite"
+        versionCode 19
+        versionName "1.4.2-test-adoption-c15"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +16,8 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // C14 recovery-only instrumentation; C12 original tests remain in tree.
-    sourceSets { androidTest.java.srcDirs = ['src/recoveryAndroidTest/java'] }
+    // C15 adoption-only instrumentation; C12 and C14 original tests remain in tree.
+    sourceSets { androidTest.java.srcDirs = ['src/adoptionC15AndroidTest/java'] }
     buildTypes {
         release {
             minifyEnabled false

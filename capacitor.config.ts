@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.assistant.memoire.fmtest.c8',
-  appName: 'Assistant Mémoire TEST SQLite',
+  appId: 'com.assistant.memoire.fmtest.c15',
+  appName: 'Assistant Mémoire TEST C15',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

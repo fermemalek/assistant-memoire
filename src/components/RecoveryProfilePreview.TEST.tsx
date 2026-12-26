@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {dbService} from '../db/storage';
 import {nativeSnapshot} from '../services/fmBackup/am-native-backup.mjs';
 import {returnToLegacyNextColdStart,previewRequest} from '../services/profileRouter.TEST';
+import {AdoptionTrialReaderControls} from './AdoptionTrial.TEST';
 import type {Tache,Remarque,FileAudio} from '../types/models';
 interface Data{taches:Tache[];remarques:Remarque[];audio:FileAudio[];counts:Record<string,number>}
 export function RecoveryProfilePreview(){
@@ -26,6 +27,7 @@ export function RecoveryProfilePreview(){
    <section><h2 className="font-bold">Remarques</h2>{data.remarques.map(n=><p key={n.id}>{n.texte}</p>)}</section>
    <section><h2 className="font-bold">Audio intégrés (lecture non activée)</h2>{data.audio.map(a=><p key={a.id}>{a.chemin_fichier} · {a.donnees_base64?.length??0} caractères Base64</p>)}</section>
   </>}
+  {data&&<AdoptionTrialReaderControls/>}
   <button id="am-recovery-return" type="button" onClick={goBack} className="rounded-xl bg-slate-800 px-4 py-3 text-white">Revenir au profil source par relance</button>
  </main>
 }

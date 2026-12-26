@@ -1,0 +1,12 @@
+export interface TrialPort{query(sql:string):Promise<Record<string,unknown>[]>;run(sql:string,values:unknown[]):Promise<number>}
+export interface TrialRow{state:'preparing'|'prepared'|'active'|'editing'|'parked';generation:number;origin:string;candidate:string|null;logical:string;next_logical:string|null}
+export const CREATE_CATALOGUE:string;
+export function readTrial(p:TrialPort):Promise<TrialRow|null>;
+export function claimPreparation(p:TrialPort,o:string,h:string,yes:boolean):Promise<TrialRow>;
+export function registerCandidate(p:TrialPort,g:number,n:string):Promise<TrialRow>;
+export function completePreparation(p:TrialPort,g:number,h:string):Promise<TrialRow>;
+export function activateTrial(p:TrialPort,g:number,h:string,yes:boolean):Promise<TrialRow>;
+export function beginEdit(p:TrialPort,g:number,h:string,n:string,yes:boolean):Promise<TrialRow>;
+export function finishEdit(p:TrialPort,g:number,h:string):Promise<TrialRow>;
+export function parkTrial(p:TrialPort,g:number,h:string,yes:boolean):Promise<TrialRow>;
+export function reopenParked(p:TrialPort,g:number,h:string,yes:boolean):Promise<TrialRow>;

@@ -1,6 +1,7 @@
 import React,{useRef,useState} from 'react';
 import {exportAndroid,pickAndroid,previewAndroid,testRestoreAndroid,prepareReadOnlyAndroid,qualifyPreviewSandbox} from '../services/fmBackup/nativeBackupPort';
 import {discardInvalidPreviewRequest} from '../services/profileRouter.TEST';
+import {ParkedTrialControls} from './AdoptionTrial.TEST';
 import type {Preview} from '../services/fmBackup/am-native-backup.mjs';
 export function NativeBackupPanel(){
  const pw=useRef<HTMLInputElement>(null),confirm=useRef<HTMLInputElement>(null),consent=useRef<HTMLInputElement>(null),lock=useRef(false);
@@ -32,6 +33,7 @@ export function NativeBackupPanel(){
    {preview&&<div id="am-backup-counts" aria-label="Aperçu SQLite vérifié"><dl>{Object.entries(preview.counts).map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl><button id="am-backup-restore" type="button" onClick={()=>void act('restore')}>Tester une restauration indépendante</button><button id="am-backup-route-preview" type="button" onClick={()=>void act('route')}>Préparer un profil de récupération TEST en lecture seule</button></div>}
   </fieldset>
   {readyForColdPreview&&<div><button id="am-backup-route-reload" type="button" onClick={()=>window.location.reload()}>Relancer dans la copie TEST en lecture seule</button><button type="button" onClick={()=>{void discardInvalidPreviewRequest(qualifyPreviewSandbox).then(()=>{setReadyForColdPreview(false);setNotice("Demande annulée. Copie indépendante conservée.");}).catch(()=>setNotice("Annulation non confirmée."));}}>Annuler la demande de relance</button></div>}
+  <ParkedTrialControls/>
   <p id="am-backup-status" role="status">{notice}</p>
  </section>;
 }

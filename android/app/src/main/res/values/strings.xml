@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Assistant Mémoire TEST SQLite</string>
-    <string name="title_activity_main">Assistant Mémoire TEST SQLite</string>
-    <string name="package_name">com.assistant.memoire.fmtest.c8</string>
-    <string name="custom_url_scheme">com.assistant.memoire.fmtest.c8</string>
+    <string name="app_name">Assistant Mémoire TEST C15</string>
+    <string name="title_activity_main">Assistant Mémoire TEST C15</string>
+    <string name="package_name">com.assistant.memoire.fmtest.c15</string>
+    <string name="custom_url_scheme">com.assistant.memoire.fmtest.c15</string>
 </resources>

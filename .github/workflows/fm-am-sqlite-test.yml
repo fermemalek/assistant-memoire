@@ -1,13 +1,13 @@
-name: FM AM SQLite TEST APK - artifacts only
+name: FM AM adoption C15 TEST APK - artifacts only
 on:
   push:
     branches:
-      - test/fm-am-recovery-c14
+      - test/fm-am-adoption-c15
 permissions:
   contents: read
 jobs:
   compile-test-apks:
-    if: github.ref == 'refs/heads/test/fm-am-recovery-c14'
+    if: github.ref == 'refs/heads/test/fm-am-adoption-c15'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -27,7 +27,10 @@ jobs:
           set -euo pipefail
           test "$(find .github/workflows -maxdepth 1 -type f | wc -l)" = 1
           echo '3c179e1eff152e258139ca577fe78ffb7878d9078d8278eca3ef7ace3babf256  package-lock.json' | sha256sum -c
-          grep -q 'applicationId "com.assistant.memoire.fmtest.c8"' android/app/build.gradle
+          grep -q 'applicationId "com.assistant.memoire.fmtest.c15"' android/app/build.gradle
+          grep -Fq "androidTest.java.srcDirs = ['src/adoptionC15AndroidTest/java']" android/app/build.gradle
+          test "$(find android/app/src/adoptionC15AndroidTest/java -name '*.java' | wc -l)" = 1
+          test -f android/app/src/adoptionC15AndroidTest/java/com/assistant/memoire/fmtest/c15/FmAmAdoptionTrialTest.java
           grep -q 'android.permission.INTERNET" tools:node="remove"' android/app/src/main/AndroidManifest.xml
           grep -q 'android:allowBackup="false"' android/app/src/main/AndroidManifest.xml
           test ! -f android/app/google-services.json
@@ -57,23 +60,23 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fm-artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk fm-artifacts/AM-RECOVERY-C14.apk
-          cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk fm-artifacts/AM-RECOVERY-C14-ANDROIDTEST.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk fm-artifacts/AM-ADOPTION-C15.apk
+          cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk fm-artifacts/AM-ADOPTION-C15-ANDROIDTEST.apk
           BT="$ANDROID_HOME/build-tools/35.0.0"
-          "$BT/aapt" dump badging fm-artifacts/AM-RECOVERY-C14.apk > fm-artifacts/badging.txt
-          grep -q "package: name='com.assistant.memoire.fmtest.c8'" fm-artifacts/badging.txt
-          "$BT/aapt" dump permissions fm-artifacts/AM-RECOVERY-C14.apk > fm-artifacts/permissions.txt
+          "$BT/aapt" dump badging fm-artifacts/AM-ADOPTION-C15.apk > fm-artifacts/badging.txt
+          grep -q "package: name='com.assistant.memoire.fmtest.c15'" fm-artifacts/badging.txt
+          "$BT/aapt" dump permissions fm-artifacts/AM-ADOPTION-C15.apk > fm-artifacts/permissions.txt
           if grep -q 'android.permission.INTERNET' fm-artifacts/permissions.txt; then echo 'REFUS: Internet permission present'; exit 1; fi
-          "$BT/aapt" dump xmltree fm-artifacts/AM-RECOVERY-C14.apk AndroidManifest.xml > fm-artifacts/manifest.txt
+          "$BT/aapt" dump xmltree fm-artifacts/AM-ADOPTION-C15.apk AndroidManifest.xml > fm-artifacts/manifest.txt
           grep -q 'android:allowBackup.*(type 0x12)0x0' fm-artifacts/manifest.txt
-          "$BT/aapt" dump badging fm-artifacts/AM-RECOVERY-C14-ANDROIDTEST.apk > fm-artifacts/badging-test.txt
-          grep -q "package: name='com.assistant.memoire.fmtest.c8.test'" fm-artifacts/badging-test.txt
-          "$BT/apksigner" verify --verbose --print-certs fm-artifacts/AM-RECOVERY-C14.apk > fm-artifacts/signature-app.txt
-          "$BT/apksigner" verify --verbose --print-certs fm-artifacts/AM-RECOVERY-C14-ANDROIDTEST.apk > fm-artifacts/signature-test.txt
+          "$BT/aapt" dump badging fm-artifacts/AM-ADOPTION-C15-ANDROIDTEST.apk > fm-artifacts/badging-test.txt
+          grep -q "package: name='com.assistant.memoire.fmtest.c15.test'" fm-artifacts/badging-test.txt
+          "$BT/apksigner" verify --verbose --print-certs fm-artifacts/AM-ADOPTION-C15.apk > fm-artifacts/signature-app.txt
+          "$BT/apksigner" verify --verbose --print-certs fm-artifacts/AM-ADOPTION-C15-ANDROIDTEST.apk > fm-artifacts/signature-test.txt
           (cd dist && find . -type f -print0 | sort -z | xargs -0 sha256sum) > fm-artifacts/web-assets.sha256
           python - <<'PY'
           import hashlib, zipfile, pathlib
-          z=zipfile.ZipFile('fm-artifacts/AM-RECOVERY-C14.apk')
+          z=zipfile.ZipFile('fm-artifacts/AM-ADOPTION-C15.apk')
           for f in pathlib.Path('dist').rglob('*'):
               if f.is_file():
                   name='assets/public/'+str(f.relative_to('dist'))
@@ -82,7 +85,7 @@ jobs:
           (cd fm-artifacts && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: AM-RECOVERY-C14-ISOLATED-APKS
+          name: AM-ADOPTION-C15-ISOLATED-APKS
           path: fm-artifacts/
           retention-days: 3
           if-no-files-found: error

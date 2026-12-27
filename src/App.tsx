@@ -30,6 +30,9 @@ import {
   fetchLiveWeather,
   getCoordinatesForCity,
   loadCachedWeather,
+  loadLastKnownGpsPosition,
+  saveLastKnownGpsPosition,
+  type LocationState,
   type WeatherSnapshot,
 } from './services/weatherService';
 import {
@@ -54,7 +57,28 @@ export const App: React.FC = () => {
   const [dayOriginScreen, setDayOriginScreen] = useState<'semaine' | 'mois' | 'accueil'>('mois');
   const [selectedDateIso, setSelectedDateIso] = useState<string>(() => toIsoDate(new Date()));
 
-  const [currentCity, setCurrentCity] = useState<string>('Alger');
+  const [locationState, setLocationState] = useState<LocationState>(() => {
+    const cached = loadLastKnownGpsPosition();
+    if (cached) {
+      return {
+        source: 'last_known',
+        city: cached.city,
+        latitude: cached.latitude,
+        longitude: cached.longitude,
+        accuracyMeters: cached.accuracyMeters,
+        timestamp: cached.recordedAt,
+      };
+    }
+    return {
+      source: 'unknown',
+      city: null,
+      latitude: null,
+      longitude: null,
+      accuracyMeters: null,
+      timestamp: null,
+    };
+  });
+  const currentCity = locationState.city ?? '';
   const [weather, setWeather] = useState<WeatherSnapshot | null>(() => loadCachedWeather());
   const [isLocatingGps, setIsLocatingGps] = useState<boolean>(false);
 
@@ -90,7 +114,7 @@ export const App: React.FC = () => {
   const latestContextRef = useRef<{ taches: Tache[]; isRestMode: boolean; currentCity: string }>({
     taches: [],
     isRestMode: false,
-    currentCity: 'Alger',
+    currentCity: '',
   });
 
   useEffect(() => {
@@ -115,17 +139,30 @@ export const App: React.FC = () => {
       try {
         const located = await geoRadarService.locateCurrentCity();
         if (located) {
-          setCurrentCity(located.city);
+          saveLastKnownGpsPosition({
+            city: located.city,
+            latitude: located.lat,
+            longitude: located.lon,
+            recordedAt: located.timestamp,
+            accuracyMeters: located.accuracyMeters,
+          });
+          setLocationState({
+            source: 'gps',
+            city: located.city,
+            latitude: located.lat,
+            longitude: located.lon,
+            accuracyMeters: located.accuracyMeters,
+            timestamp: located.timestamp,
+          });
           await refreshWeatherForCoords(located.city, located.lat, located.lon);
           if (!silent) showToast('Position GPS actualisée');
         } else {
-          const fallbackCoords = getCoordinatesForCity(latestContextRef.current.currentCity);
-          await refreshWeatherForCoords(
-            latestContextRef.current.currentCity,
-            fallbackCoords.lat,
-            fallbackCoords.lon,
-          );
-          if (!silent) showToast('GPS indisponible — ville conservée');
+          const existingCity = latestContextRef.current.currentCity;
+          if (existingCity) {
+            const fallbackCoords = getCoordinatesForCity(existingCity);
+            await refreshWeatherForCoords(existingCity, fallbackCoords.lat, fallbackCoords.lon);
+          }
+          if (!silent) showToast('GPS indisponible — position inchangée');
         }
       } finally {
         setIsLocatingGps(false);
@@ -136,8 +173,15 @@ export const App: React.FC = () => {
 
   const handleChangeCityManual = useCallback(
     (city: string) => {
-      setCurrentCity(city);
       const coords = getCoordinatesForCity(city);
+      setLocationState({
+        source: 'manual',
+        city,
+        latitude: coords.lat,
+        longitude: coords.lon,
+        accuracyMeters: null,
+        timestamp: new Date().toISOString(),
+      });
       void refreshWeatherForCoords(city, coords.lat, coords.lon);
     },
     [refreshWeatherForCoords],
@@ -312,7 +356,13 @@ export const App: React.FC = () => {
         taches: latestContextRef.current.taches,
         isRestMode: latestContextRef.current.isRestMode,
       }),
-      (detectedCity) => setCurrentCity(detectedCity),
+      (detectedCity) =>
+        setLocationState((prev) => ({
+          ...prev,
+          source: 'gps',
+          city: detectedCity,
+          timestamp: new Date().toISOString(),
+        })),
       (alert) => setGeoAlert(alert),
     );
     return () => {
@@ -523,6 +573,7 @@ export const App: React.FC = () => {
       {screen === 'accueil' && (
         <HomeScreen
           currentCity={currentCity}
+          locationState={locationState}
           lieux={lieux}
           taches={taches}
           audioList={unresolvedAudioList}

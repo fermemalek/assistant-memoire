@@ -28,7 +28,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const [titre, setTitre] = useState('');
   const [date, setDate] = useState('');
   const [heure, setHeure] = useState('');
-  const [lieuWilaya, setLieuWilaya] = useState('Alger');
+  const [lieuWilaya, setLieuWilaya] = useState('');
   const [lieuPersonnalise, setLieuPersonnalise] = useState('');
   const [activite, setActivite] = useState<ActiviteType>('Tache');
   const [montant, setMontant] = useState('');
@@ -41,7 +41,7 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({
     setTitre(task.titre);
     setDate(task.date);
     setHeure(task.heure ? task.heure.replace('h', ':') : '');
-    setLieuWilaya(task.lieu_wilaya || 'Alger');
+    setLieuWilaya(task.lieu_wilaya || '');
     setLieuPersonnalise(task.lieu_personnalise || '');
     setActivite(task.activite);
     setMontant(task.montant_dzd ? String(task.montant_dzd) : '');

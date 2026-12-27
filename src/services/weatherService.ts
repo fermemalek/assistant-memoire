@@ -33,7 +33,103 @@ export interface WeatherSnapshot {
   fromCache?: boolean;
 }
 
+export type LocationSource = 'gps' | 'last_known' | 'manual' | 'unknown';
+
+export interface LocationState {
+  source: LocationSource;
+  city: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracyMeters: number | null;
+  timestamp: string | null;
+}
+
+export interface LastKnownGpsPosition {
+  city: string;
+  latitude: number;
+  longitude: number;
+  recordedAt: string;
+  accuracyMeters: number | null;
+}
+
 const WEATHER_CACHE_KEY = 'assistant_memoire_weather_cache_v2';
+const LAST_GPS_POS_KEY = 'assistant_memoire_last_gps_pos_v2';
+const LEGACY_LAST_GPS_POS_KEY = 'assistant_memoire_last_gps_pos_v1';
+
+export function loadLastKnownGpsPosition(): LastKnownGpsPosition | null {
+  try {
+    // Purge de l'ancienne clé v1 pouvant contenir un faux repli "Alger"
+    if (localStorage.getItem(LEGACY_LAST_GPS_POS_KEY) !== null) {
+      localStorage.removeItem(LEGACY_LAST_GPS_POS_KEY);
+    }
+    const raw = localStorage.getItem(LAST_GPS_POS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastKnownGpsPosition>;
+    if (
+      typeof parsed.city !== 'string' ||
+      !parsed.city.trim() ||
+      typeof parsed.latitude !== 'number' ||
+      !Number.isFinite(parsed.latitude) ||
+      typeof parsed.longitude !== 'number' ||
+      !Number.isFinite(parsed.longitude) ||
+      typeof parsed.recordedAt !== 'string' ||
+      !parsed.recordedAt.trim()
+    ) {
+      return null;
+    }
+    const accuracyMeters =
+      typeof parsed.accuracyMeters === 'number' && Number.isFinite(parsed.accuracyMeters)
+        ? Math.round(parsed.accuracyMeters)
+        : null;
+    return {
+      city: parsed.city.trim(),
+      latitude: parsed.latitude,
+      longitude: parsed.longitude,
+      recordedAt: parsed.recordedAt,
+      accuracyMeters,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastKnownGpsPosition(pos: {
+  city: string;
+  latitude: number;
+  longitude: number;
+  recordedAt: string;
+  accuracyMeters?: number | null;
+}): void {
+  try {
+    const normalized: LastKnownGpsPosition = {
+      city: pos.city.trim(),
+      latitude: pos.latitude,
+      longitude: pos.longitude,
+      recordedAt: pos.recordedAt,
+      accuracyMeters:
+        typeof pos.accuracyMeters === 'number' && Number.isFinite(pos.accuracyMeters)
+          ? Math.round(pos.accuracyMeters)
+          : null,
+    };
+    localStorage.setItem(LAST_GPS_POS_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage quota
+  }
+}
+
+export function formatLocationAge(isoTimestamp: string | null, nowMs = Date.now()): string {
+  if (!isoTimestamp) return '';
+  const ts = Date.parse(isoTimestamp);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return "à l'instant";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `il y a ${diffMin} min`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `il y a ${diffHours} h`;
+  const diffDays = Math.floor(diffHours / 24);
+  return `il y a ${diffDays} j`;
+}
 
 export function degreesToCardinal(deg: number): CardinalDirection {
   const normalized = ((deg % 360) + 360) % 360;

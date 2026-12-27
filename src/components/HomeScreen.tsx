@@ -31,7 +31,12 @@ import {
 import type { FileAudio, Lieu, Remarque, Tache } from '../types/models';
 import type { ExtractedTaskPayload } from '../services/aiRouter';
 import type { GeoAlertEvent } from '../services/geoRadarService';
-import type { WeatherIconKind, WeatherSnapshot } from '../services/weatherService';
+import {
+  formatLocationAge,
+  type LocationState,
+  type WeatherIconKind,
+  type WeatherSnapshot,
+} from '../services/weatherService';
 import {
   formatFrenchFullDate,
   formatHourFromIsoTimestamp,
@@ -47,6 +52,7 @@ import type { WebAlarmPopup } from '../services/notificationService';
 
 interface HomeScreenProps {
   currentCity: string;
+  locationState?: LocationState;
   lieux: Lieu[];
   taches: Tache[];
   audioList: FileAudio[];
@@ -101,6 +107,7 @@ function WeatherGlyph({ icon }: { icon: WeatherIconKind }) {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   currentCity,
+  locationState,
   lieux,
   taches,
   audioList,
@@ -248,8 +255,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onClick={() => setShowCityPicker((prev) => !prev)}
               className="flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-semibold tracking-wide text-[#0F2537] shadow-sm transition active:bg-gray-100"
             >
-              <span>{currentCity}</span>
-              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+              <span>{currentCity || 'Position inconnue'}</span>
+              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                {locationState?.source === 'gps'
+                  ? 'GPS'
+                  : locationState?.source === 'last_known'
+                    ? 'Dernière pos.'
+                    : locationState?.source === 'manual'
+                      ? 'Manuel'
+                      : 'Inconnue'}
+                {locationState?.timestamp ? ` · ${formatLocationAge(locationState.timestamp)}` : ''}
+              </span>
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  locationState?.source === 'gps'
+                    ? 'animate-pulse bg-emerald-500'
+                    : locationState?.source === 'last_known'
+                      ? 'bg-amber-400'
+                      : locationState?.source === 'manual'
+                        ? 'bg-sky-500'
+                        : 'bg-slate-300'
+                }`}
+              />
             </button>
           </div>
         </header>

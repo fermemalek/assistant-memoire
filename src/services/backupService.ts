@@ -1,5 +1,8 @@
+import { Capacitor } from '@capacitor/core';
 import { dbService } from '../db/storage';
 import { loadTechConfig } from './configService';
+import { getLastSyncLabel } from './supabaseSync';
+import { APP_VERSION } from '../version';
 
 const RECOVERY_KEY_STORAGE = 'assistant_memoire_recovery_key_v1';
 const RECOVERY_SHOWN_STORAGE = 'assistant_memoire_recovery_shown_v1';
@@ -8,6 +11,7 @@ const LAST_BACKUP_STATUS = 'assistant_memoire_last_backup_status_v1';
 const LAST_ENCRYPTED_BACKUP_BLOB = 'assistant_memoire_last_encrypted_backup_v1';
 
 export const BACKUP_EMAIL_SUBJECT = '[Sauvegarde Quotidienne] Assistant Memoire';
+export const EXPORT_SCHEMA_VERSION = 2;
 
 export interface EncryptedBackupEnvelope {
   app: 'com.assistant.memoire';
@@ -19,6 +23,65 @@ export interface EncryptedBackupEnvelope {
   saltBase64: string;
   ivBase64: string;
   ciphertextBase64: string;
+}
+
+export interface TableInventoryEntry {
+  accessible: boolean;
+  count: number;
+  fields: string[];
+  sha256: string | null;
+  error?: string;
+  withBinaryCount?: number;
+  missingBinaryCount?: number;
+}
+
+export interface ExportManifest {
+  app: 'com.assistant.memoire';
+  appVersion: string;
+  schemaVersion: number;
+  exportedAt: string;
+  readOnly: true;
+  platform: string;
+  storageEngine: string;
+  completeness: 'complete' | 'partial';
+  warnings: string[];
+  tables: {
+    taches: TableInventoryEntry;
+    lieux: TableInventoryEntry;
+    remarques: TableInventoryEntry;
+    file_audio: TableInventoryEntry;
+  };
+  supabase: {
+    configured: boolean;
+    lastSyncAt: string | null;
+    exportedFromSupabase: false;
+  };
+  payloadSha256: string;
+  ciphertextSha256: string;
+}
+
+export interface EncryptedBackupEnvelopeV2 {
+  app: 'com.assistant.memoire';
+  version: 2;
+  subject: string;
+  createdAt: string;
+  algorithm: 'AES-GCM-256';
+  kdf: 'PBKDF2-SHA256';
+  kdfIterations: 100000;
+  saltBase64: string;
+  ivBase64: string;
+  ciphertextBase64: string;
+  manifest: ExportManifest;
+}
+
+export interface ExportVerificationResult {
+  ok: boolean;
+  completeness: 'complete' | 'partial';
+  warnings: string[];
+  payloadSha256Valid: boolean;
+  ciphertextSha256Valid: boolean;
+  tableCountsMatch: boolean;
+  error?: string;
 }
 
 export interface BackupRunResult {
@@ -33,6 +96,10 @@ export interface ManualExportResult {
   ok: boolean;
   method: 'share' | 'download' | 'clipboard' | 'cancelled' | 'error';
   message: string;
+  fileName?: string;
+  completeness?: 'complete' | 'partial';
+  warnings?: string[];
+  payloadSha256?: string;
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -229,30 +296,340 @@ export async function runDailyEncryptedBackup(force = false): Promise<BackupRunR
   }
 }
 
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function sha256Hex(input: string | Uint8Array): Promise<string> {
+  const data = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data as unknown as BufferSource);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function buildExportFileName(now = new Date()): string {
+  const isoStamp = now.toISOString().replace(/[:.]/g, '-');
+  return `assistant-memoire-export-v${EXPORT_SCHEMA_VERSION}-${isoStamp}.enc.json`;
+}
+
+export interface ReadOnlyExportSources {
+  getTaches: () => Promise<unknown[]>;
+  getLieux: () => Promise<unknown[]>;
+  getRemarques: () => Promise<unknown[]>;
+  getFileAudio: () => Promise<Array<Record<string, unknown>>>;
+  getStorageEngine: () => string;
+  getPlatform?: () => string;
+  isSupabaseConfigured?: () => boolean;
+  getLastSyncAt?: () => string | null;
+}
+
+/**
+ * Construit une archive chiffrée AES-GCM-256 strictement en lecture seule :
+ * - aucune écriture métier, aucune suppression, aucune migration, aucune synchronisation ;
+ * - inventaire complet des tables locales (taches, lieux, remarques, file_audio) + SHA-256 ;
+ * - détection explicite d'export partiel (table inaccessible, binaire audio absent, sync cloud non incluse).
+ */
+export async function buildReadOnlyEncryptedExport(
+  passphraseOverride?: string,
+  sources?: ReadOnlyExportSources,
+): Promise<EncryptedBackupEnvelopeV2> {
+  const passphrase =
+    passphraseOverride && passphraseOverride.trim().length > 0
+      ? passphraseOverride.trim()
+      : ensureRecoveryKey().key;
+
+  const reader: ReadOnlyExportSources = sources ?? {
+    getTaches: () => dbService.getTaches(),
+    getLieux: () => dbService.getLieux(),
+    getRemarques: () => dbService.getRemarques(),
+    getFileAudio: async () => (await dbService.getFileAudio()) as unknown as Array<Record<string, unknown>>,
+    getStorageEngine: () => dbService.getStorageEngine(),
+    getPlatform: () => (Capacitor.isNativePlatform() ? Capacitor.getPlatform() : 'web'),
+    isSupabaseConfigured: () => {
+      const cfg = loadTechConfig();
+      return Boolean(cfg.supabaseUrl.trim() && cfg.supabaseAnonKey.trim());
+    },
+    getLastSyncAt: () => getLastSyncLabel(),
+  };
+
+  const warnings: string[] = [];
+  const exportedAt = new Date().toISOString();
+
+  async function readTable<T>(
+    name: string,
+    fn: () => Promise<T[]>,
+    defaultFields: string[],
+  ): Promise<{ rows: T[]; entry: TableInventoryEntry }> {
+    try {
+      const rows = await fn();
+      const serialized = JSON.stringify(rows);
+      const hash = await sha256Hex(serialized);
+      const firstRow = rows.length > 0 && typeof rows[0] === 'object' && rows[0] !== null
+        ? Object.keys(rows[0] as Record<string, unknown>)
+        : defaultFields;
+      return {
+        rows,
+        entry: {
+          accessible: true,
+          count: rows.length,
+          fields: firstRow,
+          sha256: hash,
+        },
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'erreur de lecture';
+      warnings.push(`Table locale "${name}" inaccessible : ${msg}`);
+      return {
+        rows: [],
+        entry: {
+          accessible: false,
+          count: 0,
+          fields: defaultFields,
+          sha256: null,
+          error: msg,
+        },
+      };
+    }
+  }
+
+  const [tachesRes, lieuxRes, remarquesRes, audioRes] = await Promise.all([
+    readTable('taches', reader.getTaches, [
+      'id', 'titre', 'jour_semaine', 'date', 'heure', 'lieu_wilaya',
+      'lieu_personnalise', 'activite', 'statut', 'montant_dzd',
+      'frequence', 'date_debut', 'date_fin', 'validations_dates',
+    ]),
+    readTable('lieux', reader.getLieux, [
+      'id', 'code_wilaya', 'nom', 'type', 'wilaya_parent', 'latitude', 'longitude',
+    ]),
+    readTable('remarques', reader.getRemarques, ['id', 'texte', 'cree_le', 'modifie_le']),
+    readTable('file_audio', reader.getFileAudio, [
+      'id', 'tache_id', 'chemin_fichier', 'donnees_base64', 'mime_type',
+      'transcription', 'duree_ms', 'statut', 'cree_le',
+    ]),
+  ]);
+
+  let withBinaryCount = 0;
+  let missingBinaryCount = 0;
+  const enrichedAudio = await Promise.all(
+    audioRes.rows.map(async (item) => {
+      const b64 = typeof item.donnees_base64 === 'string' && item.donnees_base64.length > 0
+        ? item.donnees_base64
+        : null;
+      if (b64) {
+        withBinaryCount += 1;
+        return {
+          ...item,
+          binary_present: true,
+          binary_sha256: await sha256Hex(b64),
+        };
+      }
+      missingBinaryCount += 1;
+      return {
+        ...item,
+        binary_present: false,
+        binary_sha256: null,
+      };
+    }),
+  );
+
+  audioRes.entry.withBinaryCount = withBinaryCount;
+  audioRes.entry.missingBinaryCount = missingBinaryCount;
+  if (missingBinaryCount > 0) {
+    warnings.push(
+      `${missingBinaryCount} fichier(s) audio sans contenu binaire local (métadonnées seules exportées).`,
+    );
+  }
+
+  const supabaseConfigured = reader.isSupabaseConfigured ? reader.isSupabaseConfigured() : false;
+  const lastSyncAt = reader.getLastSyncAt ? reader.getLastSyncAt() : null;
+  if (supabaseConfigured) {
+    warnings.push(
+      'Export local uniquement : les données distantes Supabase non synchronisées ne sont pas collectées.',
+    );
+  }
+
+  const hasInaccessibleTable =
+    !tachesRes.entry.accessible ||
+    !lieuxRes.entry.accessible ||
+    !remarquesRes.entry.accessible ||
+    !audioRes.entry.accessible;
+
+  const completeness: 'complete' | 'partial' =
+    hasInaccessibleTable || missingBinaryCount > 0 || supabaseConfigured ? 'partial' : 'complete';
+
+  const payloadObject = {
+    schemaVersion: EXPORT_SCHEMA_VERSION,
+    appVersion: APP_VERSION,
+    exportedAt,
+    readOnly: true,
+    platform: reader.getPlatform ? reader.getPlatform() : 'web',
+    storageEngine: reader.getStorageEngine(),
+    completeness,
+    warnings,
+    data: {
+      taches: tachesRes.rows,
+      lieux: lieuxRes.rows,
+      remarques: remarquesRes.rows,
+      file_audio: enrichedAudio,
+    },
+  };
+
+  const payloadJson = JSON.stringify(payloadObject);
+  const payloadSha256 = await sha256Hex(payloadJson);
+
+  const salt = new Uint8Array(16);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(salt);
+  crypto.getRandomValues(iv);
+
+  const aesKey = await deriveAesKey(passphrase, salt);
+  const cipherBuffer = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: iv as unknown as BufferSource },
+    aesKey,
+    new TextEncoder().encode(payloadJson),
+  );
+  const ciphertextBase64 = bytesToBase64(new Uint8Array(cipherBuffer));
+  const ciphertextSha256 = await sha256Hex(ciphertextBase64);
+
+  const manifest: ExportManifest = {
+    app: 'com.assistant.memoire',
+    appVersion: APP_VERSION,
+    schemaVersion: EXPORT_SCHEMA_VERSION,
+    exportedAt,
+    readOnly: true,
+    platform: payloadObject.platform,
+    storageEngine: payloadObject.storageEngine,
+    completeness,
+    warnings,
+    tables: {
+      taches: tachesRes.entry,
+      lieux: lieuxRes.entry,
+      remarques: remarquesRes.entry,
+      file_audio: audioRes.entry,
+    },
+    supabase: {
+      configured: supabaseConfigured,
+      lastSyncAt,
+      exportedFromSupabase: false,
+    },
+    payloadSha256,
+    ciphertextSha256,
+  };
+
+  return {
+    app: 'com.assistant.memoire',
+    version: 2,
+    subject: BACKUP_EMAIL_SUBJECT,
+    createdAt: exportedAt,
+    algorithm: 'AES-GCM-256',
+    kdf: 'PBKDF2-SHA256',
+    kdfIterations: 100000,
+    saltBase64: bytesToBase64(salt),
+    ivBase64: bytesToBase64(iv),
+    ciphertextBase64,
+    manifest,
+  };
+}
+
+/**
+ * Vérifie l'intégrité d'une archive exportée v2 en lecture seule (déchiffrement + SHA-256 + compteurs),
+ * sans jamais toucher à la base source ni restaurer quoi que ce soit.
+ */
+export async function verifyEncryptedExportArchive(
+  envelope: EncryptedBackupEnvelopeV2,
+  passphrase: string,
+): Promise<ExportVerificationResult> {
+  try {
+    const actualCipherSha = await sha256Hex(envelope.ciphertextBase64);
+    const ciphertextSha256Valid = actualCipherSha === envelope.manifest.ciphertextSha256;
+    if (!ciphertextSha256Valid) {
+      return {
+        ok: false,
+        completeness: envelope.manifest.completeness,
+        warnings: envelope.manifest.warnings,
+        payloadSha256Valid: false,
+        ciphertextSha256Valid: false,
+        tableCountsMatch: false,
+        error: 'Empreinte SHA-256 du contenu chiffré invalide.',
+      };
+    }
+
+    const salt = base64ToBytes(envelope.saltBase64);
+    const iv = base64ToBytes(envelope.ivBase64);
+    const cipherBytes = base64ToBytes(envelope.ciphertextBase64);
+    const aesKey = await deriveAesKey(passphrase, salt);
+    const plainBuffer = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as unknown as BufferSource },
+      aesKey,
+      cipherBytes as unknown as BufferSource,
+    );
+    const plainJson = new TextDecoder().decode(plainBuffer);
+    const actualPayloadSha = await sha256Hex(plainJson);
+    const payloadSha256Valid = actualPayloadSha === envelope.manifest.payloadSha256;
+
+    const parsed = JSON.parse(plainJson) as {
+      data?: {
+        taches?: unknown[];
+        lieux?: unknown[];
+        remarques?: unknown[];
+        file_audio?: unknown[];
+      };
+    };
+
+    const tableCountsMatch =
+      Array.isArray(parsed.data?.taches) &&
+      parsed.data.taches.length === envelope.manifest.tables.taches.count &&
+      Array.isArray(parsed.data?.lieux) &&
+      parsed.data.lieux.length === envelope.manifest.tables.lieux.count &&
+      Array.isArray(parsed.data?.remarques) &&
+      parsed.data.remarques.length === envelope.manifest.tables.remarques.count &&
+      Array.isArray(parsed.data?.file_audio) &&
+      parsed.data.file_audio.length === envelope.manifest.tables.file_audio.count;
+
+    return {
+      ok: ciphertextSha256Valid && payloadSha256Valid && tableCountsMatch,
+      completeness: envelope.manifest.completeness,
+      warnings: envelope.manifest.warnings,
+      payloadSha256Valid,
+      ciphertextSha256Valid,
+      tableCountsMatch,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      completeness: envelope.manifest.completeness,
+      warnings: envelope.manifest.warnings,
+      payloadSha256Valid: false,
+      ciphertextSha256Valid: false,
+      tableCountsMatch: false,
+      error: err instanceof Error ? err.message : 'échec de vérification',
+    };
+  }
+}
+
 export function getBackupBadgeLabel(): string {
   return localStorage.getItem(LAST_BACKUP_STATUS) || 'Sauvegarde quotidienne OK';
 }
 
 /**
- * Export manuel de secours compatible Android Capacitor (navigator.share avec File .enc.json)
- * et PC (téléchargement classique), avec message explicite.
+ * Export manuel strictement en lecture seule (aucune écriture métier, aucune synchro, aucun écrasement).
+ * Compatible Android Capacitor (navigator.share avec File .enc.json) et PC (téléchargement classique).
  */
 export async function downloadManualEncryptedBackup(): Promise<ManualExportResult> {
   try {
-    const envelope = await buildEncryptedBackup();
+    const envelope = await buildReadOnlyEncryptedExport();
     const jsonContent = JSON.stringify(envelope, null, 2);
-    const today = new Date().toISOString().slice(0, 10);
-    const fileName = `assistant-memoire-backup-${today}.enc.json`;
-
-    // Sauvegarde locale également mise à jour
-    try {
-      localStorage.setItem(LAST_ENCRYPTED_BACKUP_BLOB, jsonContent);
-      localStorage.setItem(LAST_DAILY_BACKUP_DAY, today);
-      localStorage.setItem(LAST_BACKUP_STATUS, 'Sauvegarde quotidienne OK');
-      dbService.markBackupDone();
-    } catch {
-      // Ignore quota
-    }
+    const fileName = buildExportFileName(new Date(envelope.createdAt));
+    const completenessNote =
+      envelope.manifest.completeness === 'partial'
+        ? ` (EXPORT PARTIEL : ${envelope.manifest.warnings.join(' | ')})`
+        : ' (export local complet vérifié SHA-256)';
 
     // 1. Partage natif (Android Capacitor / Mobile : Gmail, WhatsApp, Fichiers)
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
@@ -264,13 +641,17 @@ export async function downloadManualEncryptedBackup(): Promise<ManualExportResul
         if (canShareFiles) {
           await navigator.share({
             title: BACKUP_EMAIL_SUBJECT,
-            text: `Sauvegarde chiffrée AES-GCM du ${today}`,
+            text: `Export chiffré AES-GCM (${fileName})${completenessNote}`,
             files: [file],
           });
           return {
             ok: true,
             method: 'share',
-            message: `Fichier ${fileName} partagé avec succès.`,
+            fileName,
+            completeness: envelope.manifest.completeness,
+            warnings: envelope.manifest.warnings,
+            payloadSha256: envelope.manifest.payloadSha256,
+            message: `Fichier ${fileName} partagé${completenessNote}.`,
           };
         }
 
@@ -282,7 +663,11 @@ export async function downloadManualEncryptedBackup(): Promise<ManualExportResul
         return {
           ok: true,
           method: 'share',
-          message: 'Sauvegarde chiffrée partagée avec succès.',
+          fileName,
+          completeness: envelope.manifest.completeness,
+          warnings: envelope.manifest.warnings,
+          payloadSha256: envelope.manifest.payloadSha256,
+          message: `Sauvegarde chiffrée partagée${completenessNote}.`,
         };
       } catch (shareErr) {
         if (shareErr instanceof Error && shareErr.name === 'AbortError') {
@@ -311,7 +696,11 @@ export async function downloadManualEncryptedBackup(): Promise<ManualExportResul
     return {
       ok: true,
       method: 'download',
-      message: `Fichier ${fileName} téléchargé avec succès.`,
+      fileName,
+      completeness: envelope.manifest.completeness,
+      warnings: envelope.manifest.warnings,
+      payloadSha256: envelope.manifest.payloadSha256,
+      message: `Fichier ${fileName} téléchargé${completenessNote}.`,
     };
   } catch (err) {
     return {
